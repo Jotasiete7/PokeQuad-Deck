@@ -2,21 +2,25 @@
 
 let currentState = null;
 let editingSlotId = null;
+let toastTimer = null;
 
 const btnLayout = document.getElementById("btn-layout");
 const btnLayoutMenu = document.getElementById("btn-layout-menu");
 const layoutIcon = document.getElementById("layout-icon");
 const layoutLabel = document.getElementById("layout-label");
 const btnProfiles = document.getElementById("btn-profiles");
-const profileSaveBox = document.getElementById("profile-save-box");
-const profileNameInput = document.getElementById("profile-name-input");
+const inlinePromptBox = document.getElementById("inline-prompt-box");
+const inlinePromptInput = document.getElementById("inline-prompt-input");
 const slotsEl = document.getElementById("slots");
+const toastEl = document.getElementById("toast");
 const btnEco = document.getElementById("btn-eco");
 const btnRam = document.getElementById("btn-ram");
 const ramVal = document.getElementById("ram-val");
 const zoomVal = document.getElementById("zoom-val");
 const zoomIn = document.getElementById("zoom-in");
 const zoomOut = document.getElementById("zoom-out");
+const btnWatchers = document.getElementById("btn-watchers");
+const watcherDot = document.getElementById("watcher-dot");
 const btnReloadAll = document.getElementById("btn-reload-all");
 const btnSettings = document.getElementById("btn-settings");
 const btnTray = document.getElementById("btn-tray");
@@ -26,6 +30,16 @@ const winMaxIcon = document.getElementById("win-max-icon");
 const winClose = document.getElementById("win-close");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+function showToast(text) {
+  if (!text) return;
+  toastEl.textContent = text;
+  toastEl.classList.add("visible");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove("visible");
+  }, 2600);
+}
 
 function makeSvg(paths, viewBox = "0 0 16 16", size = 12) {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -56,7 +70,7 @@ function updateLayoutIndicator(state) {
     const r2 = document.createElementNS(SVG_NS, "rect");
     r2.setAttribute("x", "11"); r2.setAttribute("y", "2"); r2.setAttribute("width", "3"); r2.setAttribute("height", "5"); r2.setAttribute("rx", "0.8");
     const r3 = document.createElementNS(SVG_NS, "rect");
-    r3.setAttribute("x", "11"); r3.setAttribute("y", "9"); r3.setAttribute("width", "3"); r3.setAttribute("height", "5"); r3.setAttribute("rx", "0.8");
+    r3.setAttribute("x", "11"); r3.setAttribute("y", "9"); r3.setAttribute("width", "3"); r2.setAttribute("rx", "0.8"); r3.setAttribute("height", "5"); r3.setAttribute("rx", "0.8");
     layoutIcon.append(r1, r2, r3);
   } else if (state.layout === "columns") {
     layoutLabel.textContent = "Colunas";
@@ -101,6 +115,8 @@ function render(state) {
 
   updateLayoutIndicator(state);
   btnEco.classList.toggle("eco-active", Boolean(state.ecoMode));
+  btnWatchers.classList.toggle("watchers-on", Boolean(state.watchersEnabled && state.activeWatchersCount > 0));
+  watcherDot.classList.toggle("hidden", !(state.alertCount > 0));
   ramVal.textContent = state.ramMb ? `${state.ramMb} MB` : "-- MB";
   updateMaxIcon(Boolean(state.maximized));
 
@@ -117,9 +133,10 @@ function render(state) {
     tab.className = "tab";
     tab.dataset.slotId = String(s.id);
     if (s.enabled && state.activeSlotId === s.id) tab.classList.add("is-active");
-    if (s.enabled && (state.layout === "focus" || state.layout === "main") && state.focusedSlot === s.id) {
+    if (s.enabled && !s.popout && (state.layout === "focus" || state.layout === "main") && state.focusedSlot === s.id) {
       tab.classList.add("is-focused");
     }
+    if (s.alertText) tab.classList.add("has-alert");
     if (!s.enabled) tab.classList.add("is-paused");
     if (s.enabled && !s.effectiveMuted) tab.classList.add("sound-on");
 
@@ -129,20 +146,26 @@ function render(state) {
     });
 
     const dot = document.createElement("span");
-    dot.className = `status-dot ${s.status}`;
-    dot.title = s.enabled ? `Status: ${s.status}` : "Conta fechada (RAM livre)";
+    dot.className = `status-dot ${s.status}${s.alertText ? " alerting" : ""}`;
+
+    const ramTag = s.enabled && s.ramMb ? ` · ${s.ramMb} MB` : "";
+    const alertTag = s.alertText ? ` · ALERTA: "${s.alertText}"` : "";
 
     const labelBtn = document.createElement("button");
     labelBtn.className = "tab-label";
     labelBtn.textContent = s.name;
     labelBtn.title = s.enabled
-      ? `${s.name} — Clique: Focar/Destacar · Duplo clique: Renomear · Direito: Menu`
+      ? `${s.name}${ramTag}${alertTag} — Clique: Focar · Direito: Opções / Cofre Login / Popout`
       : `${s.name} (Fechada) — Clique para abrir esta conta`;
 
     labelBtn.addEventListener("click", () => {
       if (!s.enabled) {
         window.pokeQuad.toggleSlot(s.id);
         return;
+      }
+      if (s.popout || s.alertText) {
+        window.pokeQuad.focusOrAckSlot(s.id);
+        if (s.popout) return;
       }
       if (state.layout === "main") {
         window.pokeQuad.setLayout("main", s.id);
@@ -157,6 +180,16 @@ function render(state) {
       ev.stopPropagation();
       startRename(s.id);
     });
+
+    tab.append(dot, labelBtn);
+
+    if (s.popout) {
+      const popBadge = document.createElement("span");
+      popBadge.className = "popout-badge";
+      popBadge.title = "Destacada em janela separada";
+      popBadge.appendChild(makeSvg(["M9 3h4v4", "M13 3 7.5 8.5", "M6 4H3.5v8.5H12V10"], "0 0 16 16", 10));
+      tab.appendChild(popBadge);
+    }
 
     const actions = document.createElement("div");
     actions.className = "tab-actions";
@@ -201,7 +234,7 @@ function render(state) {
     });
 
     actions.appendChild(closeOrOpenBtn);
-    tab.append(dot, labelBtn, actions);
+    tab.appendChild(actions);
     slotsEl.appendChild(tab);
   }
 }
@@ -240,25 +273,29 @@ function startRename(slotId) {
   input.addEventListener("blur", () => finish(true));
 }
 
-function promptNewProfile() {
-  profileSaveBox.classList.remove("hidden");
-  profileNameInput.value = "";
-  profileNameInput.focus();
+function openInlinePrompt({ kind, placeholder }) {
+  inlinePromptBox.classList.remove("hidden");
+  inlinePromptInput.value = "";
+  inlinePromptInput.placeholder = placeholder || "Digite...";
+  inlinePromptInput.focus();
 
   const closePrompt = async (save) => {
-    if (profileSaveBox.classList.contains("hidden")) return;
-    const name = profileNameInput.value.trim();
-    profileSaveBox.classList.add("hidden");
-    if (save && name) {
-      render(await window.pokeQuad.saveCustomProfile(name));
+    if (inlinePromptBox.classList.contains("hidden")) return;
+    const val = inlinePromptInput.value.trim();
+    inlinePromptBox.classList.add("hidden");
+    if (!save || !val) return;
+    if (kind === "watcher") {
+      render(await window.pokeQuad.addWatcherPhrase(val));
+    } else {
+      render(await window.pokeQuad.saveCustomProfile(val));
     }
   };
 
-  profileNameInput.onkeydown = (ev) => {
+  inlinePromptInput.onkeydown = (ev) => {
     if (ev.key === "Enter") closePrompt(true);
     if (ev.key === "Escape") closePrompt(false);
   };
-  profileNameInput.onblur = () => closePrompt(true);
+  inlinePromptInput.onblur = () => closePrompt(true);
 }
 
 btnLayout.addEventListener("click", () => window.pokeQuad.cycleLayout());
@@ -268,12 +305,14 @@ btnLayout.addEventListener("contextmenu", (ev) => {
 });
 btnLayoutMenu.addEventListener("click", () => window.pokeQuad.showLayoutMenu());
 btnProfiles.addEventListener("click", () => window.pokeQuad.showProfilesMenu());
+btnWatchers.addEventListener("click", () => window.pokeQuad.showWatchersMenu());
 btnSettings.addEventListener("click", () => window.pokeQuad.showSettingsMenu());
 
 btnEco.addEventListener("click", () => window.pokeQuad.toggleEco());
 btnRam.addEventListener("click", async () => {
   ramVal.textContent = "...";
   render(await window.pokeQuad.trimRam());
+  showToast("Cache e memória reciclados");
 });
 btnReloadAll.addEventListener("click", () => window.pokeQuad.reloadAll());
 btnTray.addEventListener("click", () => window.pokeQuad.hideToTray());
@@ -290,6 +329,7 @@ winMax.addEventListener("click", () => window.pokeQuad.winMaximize());
 winClose.addEventListener("click", () => window.pokeQuad.winClose());
 
 window.pokeQuad.onStartRename((slotId) => startRename(slotId));
-window.pokeQuad.onPromptNewProfile(() => promptNewProfile());
+window.pokeQuad.onPromptInput((payload) => openInlinePrompt(payload));
+window.pokeQuad.onToast((msg) => showToast(msg));
 window.pokeQuad.onState(render);
 window.pokeQuad.getState().then(render);

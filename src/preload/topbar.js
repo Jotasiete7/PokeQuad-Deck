@@ -9,8 +9,11 @@ contextBridge.exposeInMainWorld("pokeQuad", {
   showLayoutMenu: () => ipcRenderer.invoke("pq:layout-menu"),
   showProfilesMenu: () => ipcRenderer.invoke("pq:profiles-menu"),
   saveCustomProfile: (name) => ipcRenderer.invoke("pq:save-profile", { name }),
+  showWatchersMenu: () => ipcRenderer.invoke("pq:watchers-menu"),
+  addWatcherPhrase: (text) => ipcRenderer.invoke("pq:add-watcher", { text }),
   showSettingsMenu: () => ipcRenderer.invoke("pq:settings-menu"),
   toggleSlot: (slotId) => ipcRenderer.invoke("pq:toggle-slot", { slotId }),
+  focusOrAckSlot: (slotId) => ipcRenderer.invoke("pq:ack-slot", { slotId }),
   reloadSlot: (slotId) => ipcRenderer.invoke("pq:reload-slot", { slotId }),
   reloadAll: () => ipcRenderer.invoke("pq:reload-all"),
   toggleMute: (slotId) => ipcRenderer.invoke("pq:toggle-mute", { slotId }),
@@ -28,10 +31,15 @@ contextBridge.exposeInMainWorld("pokeQuad", {
     ipcRenderer.on("pq:start-rename", handler);
     return () => ipcRenderer.removeListener("pq:start-rename", handler);
   },
-  onPromptNewProfile: (cb) => {
-    const handler = () => cb();
-    ipcRenderer.on("pq:prompt-profile", handler);
-    return () => ipcRenderer.removeListener("pq:prompt-profile", handler);
+  onPromptInput: (cb) => {
+    const handler = (_ev, payload) => cb(payload);
+    ipcRenderer.on("pq:prompt-input", handler);
+    return () => ipcRenderer.removeListener("pq:prompt-input", handler);
+  },
+  onToast: (cb) => {
+    const handler = (_ev, msg) => cb(msg);
+    ipcRenderer.on("pq:toast", handler);
+    return () => ipcRenderer.removeListener("pq:toast", handler);
   },
   onState: (cb) => {
     const handler = (_ev, state) => cb(state);

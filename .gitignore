@@ -1,8 +1,9 @@
 # Dependências
 node_modules/
 
-# Dados locais, sessões, cookies e logins das 4 contas (NUNCA subir pro Git)
+# Dados locais, sessões, cookies, cofre DPAPI e logins das 4 contas (NUNCA subir pro Git)
 dados/
+dados-smoke/
 *.log
 *.lnk
 

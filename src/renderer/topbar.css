@@ -36,6 +36,33 @@ body {
   flex: 1;
   height: 100%;
   min-width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 8px;
+}
+
+.toast {
+  font-size: 11px;
+  color: #a1a1aa;
+  background: #141418;
+  border: 1px solid #27272a;
+  padding: 2px 8px;
+  border-radius: 999px;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.toast.visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .left,
@@ -122,7 +149,7 @@ body {
 }
 
 .profile-input {
-  width: 120px !important;
+  width: 140px !important;
 }
 
 /* Clean Minimalist Account Tabs */
@@ -160,6 +187,11 @@ body {
   background: #e4e4e7;
 }
 
+.tab.has-alert {
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
 .tab.is-paused {
   opacity: 0.4;
 }
@@ -183,6 +215,17 @@ body {
 .status-dot.crashed { background: #ef4444; }
 .status-dot.paused { background: #3f3f46; }
 
+@keyframes pulse-alert {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.65; }
+}
+
+.status-dot.alerting {
+  background: #f43f5e !important;
+  box-shadow: 0 0 6px rgba(244, 63, 94, 0.8);
+  animation: pulse-alert 1.1s infinite ease-in-out;
+}
+
 .tab-label {
   border: none;
   background: transparent;
@@ -192,11 +235,17 @@ body {
   font-weight: 500;
   letter-spacing: -0.01em;
   cursor: pointer;
-  max-width: 92px;
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0;
+}
+
+.popout-badge {
+  color: #71717a;
+  display: inline-flex;
+  align-items: center;
 }
 
 .rename-input {
@@ -325,6 +374,7 @@ body {
 }
 
 .icon-action {
+  position: relative;
   width: 26px;
   height: 24px;
   border: none;
@@ -341,6 +391,21 @@ body {
 .icon-action:hover {
   background: #141418;
   color: #f4f4f5;
+}
+
+.watcher-btn.watchers-on {
+  color: #a1a1aa;
+}
+
+.watcher-dot {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f43f5e;
+  box-shadow: 0 0 5px rgba(244, 63, 94, 0.8);
 }
 
 .win-controls {

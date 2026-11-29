@@ -23,7 +23,7 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function createAppIcon(size = 64) {
+function createAppIcon(size = 64, alertBadge = false) {
   const raw = Buffer.alloc(size * (size * 4 + 1));
   const half = size >> 1;
   const gap = Math.max(1, Math.round(size * 0.06));
@@ -36,11 +36,24 @@ function createAppIcon(size = 64) {
     [59, 130, 246]  // Azul (Q4)
   ];
 
+  const badgeR = size * 0.24;
+  const badgeCx = size - badgeR - 1;
+  const badgeCy = badgeR + 1;
+
   for (let y = 0; y < size; y++) {
     const rowOffset = y * (size * 4 + 1);
     raw[rowOffset] = 0; // filtro PNG None
     for (let x = 0; x < size; x++) {
       const px = rowOffset + 1 + x * 4;
+
+      if (alertBadge && Math.hypot(x - badgeCx, y - badgeCy) <= badgeR) {
+        raw[px] = 239;
+        raw[px + 1] = 68;
+        raw[px + 2] = 68;
+        raw[px + 3] = 255;
+        continue;
+      }
+
       const inOuter = x >= pad && x < size - pad && y >= pad && y < size - pad;
       const inGap = Math.abs(x - half) < gap || Math.abs(y - half) < gap;
 

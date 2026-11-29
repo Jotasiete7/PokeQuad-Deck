@@ -12,11 +12,16 @@ const {
   ipcMain,
   session,
   shell,
+  clipboard,
+  globalShortcut,
+  powerMonitor,
   nativeImage,
   powerSaveBlocker
 } = require("electron");
 const { ConfigStore, POKEIDLE_URL } = require("./config");
 const { createAppIcon } = require("./icon");
+const { WatcherEngine } = require("./watchers");
+const { CredentialVault } = require("./vault");
 
 // ============================================================================
 // 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
@@ -74,20 +79,35 @@ const TOPBAR_HEIGHT = 34;
 const GAP = 1;
 
 const configStore = new ConfigStore(DATA_DIR);
+const vault = new CredentialVault(DATA_DIR);
+
 let cfg = null;
 let win = null;
 let topbarView = null;
 let tray = null;
+let trayNormalImg = null;
+let trayAlertImg = null;
+let watcherEngine = null;
+
 let isQuitting = false;
 let inTrayMode = false;
+let immersiveF11 = false;
+let bossMutedOverride = false;
 let activeSlotId = 1;
 let psBlockerId = null;
 let ramMb = 0;
 let metricsTimer = null;
 let autoTrimTimer = null;
+let ramGuardTimer = null;
 
-/** @type {Map<number, { view: WebContentsView, status: string, retryTimer: NodeJS.Timeout | null }>} */
+/** @type {Map<number, { view: WebContentsView, status: string, startedAt: number, lastFocusAt: number, ramMb: number, retryTimer: NodeJS.Timeout | null }>} */
 const slotViews = new Map();
+
+/** @type {Map<number, BaseWindow>} */
+const popoutWindows = new Map();
+
+/** @type {Map<number, string>} */
+const slotAlerts = new Map();
 
 const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
 const TRACKER_URLS = [
@@ -103,22 +123,98 @@ function cleanUserAgent(ua) {
     .replace(/\spokequad-deck\/\S+/gi, "");
 }
 
+function sendToast(msg) {
+  if (topbarView && !topbarView.webContents.isDestroyed()) {
+    topbarView.webContents.send("pq:toast", String(msg));
+  }
+}
+
+// ============================================================================
+// 3. MEDIÇÃO REAL DE RAM (Total + Individual por Aba) & AUTO-RAM GUARD
+// ============================================================================
 function computeRamMb() {
   try {
     const metrics = app.getAppMetrics();
+    const pidMap = new Map();
     let totalKb = 0;
+
     for (const m of metrics) {
       if (m && m.memory) {
         const ws = m.memory.workingSetSize || 0;
         const priv = m.memory.privateBytes || ws;
-        totalKb += Math.min(ws, priv);
+        const realKb = Math.min(ws, priv);
+        totalKb += realKb;
+        pidMap.set(m.pid, Math.round(realKb / 1024));
       }
     }
+
+    for (const entry of slotViews.values()) {
+      if (!entry.view.webContents.isDestroyed()) {
+        const pid = entry.view.webContents.getOSProcessId();
+        entry.ramMb = pidMap.get(pid) || 0;
+      }
+    }
+
     ramMb = Math.round(totalKb / 1024);
   } catch {
     ramMb = 0;
   }
   return ramMb;
+}
+
+function runAutoRamGuard() {
+  if (!cfg || !cfg.autoReloadMb || cfg.autoReloadMb <= 0) return;
+  computeRamMb();
+  const now = Date.now();
+  let sysIdleSec = 0;
+  try {
+    sysIdleSec = powerMonitor.getSystemIdleTime();
+  } catch {
+    sysIdleSec = 0;
+  }
+
+  for (const s of cfg.slots) {
+    if (!s.enabled) continue;
+    const entry = slotViews.get(s.id);
+    if (!entry || entry.status !== "online" || entry.view.webContents.isDestroyed()) continue;
+
+    // Respeita carência mínima de 8 minutos após abrir/recarregar
+    if (now - entry.startedAt < 8 * 60 * 1000) continue;
+    if (entry.ramMb < cfg.autoReloadMb) continue;
+
+    // Só recicla se o PC estiver ocioso >= 3 min OU se não for a aba ativa há >= 4 min
+    const isSlotIdle =
+      sysIdleSec >= 180 || (s.id !== activeSlotId && now - entry.lastFocusAt >= 240 * 1000);
+
+    if (isSlotIdle) {
+      entry.startedAt = now;
+      entry.view.webContents.reload();
+      sendToast(`RAM Guard: ${s.name} reciclada (${entry.ramMb} MB)`);
+      break; // Recicla apenas 1 conta por ciclo para zero engasgo de CPU
+    }
+  }
+}
+
+function updateTrayIcon() {
+  if (!tray) return;
+  const hasAlert = slotAlerts.size > 0;
+  if (hasAlert && trayAlertImg) {
+    tray.setImage(trayAlertImg);
+    const details = [...slotAlerts.entries()]
+      .map(([id, txt]) => `Conta ${id}: ${txt}`)
+      .join(" | ");
+    tray.setToolTip(`PokeQuad ALERTA — ${details}`);
+  } else if (trayNormalImg) {
+    tray.setImage(trayNormalImg);
+    tray.setToolTip("PokeQuad Deck");
+  }
+}
+
+function clearSlotAlert(slotId) {
+  if (slotAlerts.delete(slotId)) {
+    updateTrayIcon();
+    pushState();
+  }
 }
 
 function syncAudioModes() {
@@ -128,7 +224,7 @@ function syncAudioModes() {
     if (!entry || entry.view.webContents.isDestroyed()) continue;
 
     let shouldMute = s.muted;
-    if (cfg.audioMode === "mute-all") {
+    if (bossMutedOverride || cfg.audioMode === "mute-all") {
       shouldMute = true;
     } else if (cfg.audioMode === "active-only") {
       shouldMute = s.id !== activeSlotId;
@@ -138,21 +234,27 @@ function syncAudioModes() {
 }
 
 function buildState() {
-  const enabledCount = cfg.slots.filter((s) => s.enabled).length;
+  const dockedEnabledCount = cfg.slots.filter((s) => s.enabled && !popoutWindows.has(s.id)).length;
+  const activeWatchersCount = (cfg.watchers || []).filter((w) => w.enabled).length;
+
   return {
     layout: cfg.layout,
     focusedSlot: cfg.focusedSlot,
     activeSlotId,
-    enabledCount,
+    enabledCount: dockedEnabledCount,
     audioMode: cfg.audioMode,
     ecoMode: cfg.ecoMode,
+    watchersEnabled: cfg.watchersEnabled,
+    activeWatchersCount,
+    alertCount: slotAlerts.size,
+    immersiveF11,
     activeProfileId: cfg.activeProfileId,
     maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
     ramMb,
     slots: cfg.slots.map((s) => {
       const runtime = slotViews.get(s.id);
       const effectiveMuted =
-        cfg.audioMode === "mute-all"
+        bossMutedOverride || cfg.audioMode === "mute-all"
           ? true
           : cfg.audioMode === "active-only"
             ? s.id !== activeSlotId
@@ -160,6 +262,10 @@ function buildState() {
       return {
         ...s,
         effectiveMuted,
+        popout: popoutWindows.has(s.id),
+        hasSavedLogin: vault.has(s.id),
+        alertText: slotAlerts.get(s.id) || "",
+        ramMb: runtime ? runtime.ramMb : 0,
         status: !s.enabled ? "paused" : runtime ? runtime.status : "loading"
       };
     })
@@ -178,7 +284,9 @@ function applyFrameRates() {
     if (!entry || entry.view.webContents.isDestroyed()) continue;
 
     let fps;
-    if (inTrayMode) {
+    if (popoutWindows.has(s.id)) {
+      fps = cfg.ecoMode ? 15 : 30;
+    } else if (inTrayMode) {
       fps = 1;
     } else if (cfg.layout === "focus" && cfg.focusedSlot !== s.id) {
       fps = 1;
@@ -191,7 +299,7 @@ function applyFrameRates() {
     try {
       entry.view.webContents.setFrameRate(fps);
     } catch {
-      // Ignora durante inicialização
+      // Ignora durante boot
     }
   }
 }
@@ -209,39 +317,84 @@ function scheduleAutoTrim() {
   }
 }
 
+function syncBossShortcut() {
+  globalShortcut.unregister("Alt+B");
+  if (cfg && cfg.bossKeyEnabled && !IS_SMOKE) {
+    try {
+      globalShortcut.register("Alt+B", () => {
+        if (inTrayMode || !win || !win.isVisible()) {
+          bossMutedOverride = false;
+          showFromTray();
+          syncAudioModes();
+        } else {
+          bossMutedOverride = true;
+          syncAudioModes();
+          // Esconde também eventuais popouts
+          for (const pw of popoutWindows.values()) {
+            if (!pw.isDestroyed()) pw.hide();
+          }
+          hideToTray();
+        }
+      });
+    } catch {
+      // Ignora se atalho já ocupado no OS
+    }
+  }
+}
+
+function toggleImmersiveF11() {
+  if (!win || win.isDestroyed()) return;
+  immersiveF11 = !immersiveF11;
+  win.setFullScreen(immersiveF11);
+  layoutViews();
+  pushState();
+}
+
 // ============================================================================
-// 3. MOTOR DE GEOMETRIA ADAPTATIVA (1, 2, 3 ou 4 Contas — Zero Espaço Vazio)
+// 4. MOTOR DE GEOMETRIA ADAPTATIVA (Desconta contas fechadas ou em Popout!)
 // ============================================================================
 function layoutViews() {
   if (!win || win.isDestroyed()) return;
   const [contentW, contentH] = win.getContentSize();
+  const barH = immersiveF11 ? 0 : TOPBAR_HEIGHT;
 
   if (topbarView) {
-    topbarView.setBounds({ x: 0, y: 0, width: contentW, height: TOPBAR_HEIGHT });
+    topbarView.setVisible(!immersiveF11);
+    topbarView.setBounds({ x: 0, y: 0, width: contentW, height: barH });
   }
 
-  const areaY = TOPBAR_HEIGHT;
-  const areaH = Math.max(100, contentH - TOPBAR_HEIGHT);
-  const activeSlots = cfg.slots.filter((s) => s.enabled && slotViews.has(s.id));
-  const count = activeSlots.length;
+  // Ajusta janelas Popout abertas
+  for (const [slotId, pw] of popoutWindows.entries()) {
+    const entry = slotViews.get(slotId);
+    if (entry && !pw.isDestroyed()) {
+      const [pwW, pwH] = pw.getContentSize();
+      entry.view.setVisible(true);
+      entry.view.setBounds({ x: 0, y: 0, width: pwW, height: pwH });
+    }
+  }
+
+  const areaY = barH;
+  const areaH = Math.max(100, contentH - barH);
+  const dockedSlots = cfg.slots.filter(
+    (s) => s.enabled && slotViews.has(s.id) && !popoutWindows.has(s.id)
+  );
+  const count = dockedSlots.length;
 
   if (count === 0) {
-    if (topbarView) win.contentView.addChildView(topbarView);
+    if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
     return;
   }
 
-  // Garante que focusedSlot e activeSlotId apontem para uma conta ativa
-  if (!activeSlots.some((s) => s.id === cfg.focusedSlot)) {
-    cfg.focusedSlot = activeSlots[0].id;
+  if (!dockedSlots.some((s) => s.id === cfg.focusedSlot)) {
+    cfg.focusedSlot = dockedSlots[0].id;
   }
-  if (!activeSlots.some((s) => s.id === activeSlotId)) {
+  if (!dockedSlots.some((s) => s.id === activeSlotId) && !popoutWindows.has(activeSlotId)) {
     activeSlotId = cfg.focusedSlot;
   }
 
-  // MODO FOCO (1 conta em 100%, demais ativas rodando ocultas a 1 FPS)
   if (cfg.layout === "focus" || count === 1) {
-    const targetId = count === 1 ? activeSlots[0].id : cfg.focusedSlot;
-    for (const s of activeSlots) {
+    const targetId = count === 1 ? dockedSlots[0].id : cfg.focusedSlot;
+    for (const s of dockedSlots) {
       const entry = slotViews.get(s.id);
       if (s.id === targetId) {
         win.contentView.addChildView(entry.view);
@@ -252,30 +405,28 @@ function layoutViews() {
         entry.view.setVisible(false);
       }
     }
-    if (topbarView) win.contentView.addChildView(topbarView);
+    if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
     applyFrameRates();
     return;
   }
 
-  // MODO COLUNAS (N colunas verticais iguais para 2, 3 ou 4 contas)
   if (cfg.layout === "columns" || (count === 3 && cfg.trioStyle === "columns" && cfg.layout === "grid")) {
     const colW = Math.floor((contentW - GAP * (count - 1)) / count);
-    activeSlots.forEach((s, idx) => {
+    dockedSlots.forEach((s, idx) => {
       const entry = slotViews.get(s.id);
       const x = idx * (colW + GAP);
       const w = idx === count - 1 ? contentW - x : colW;
       entry.view.setVisible(true);
       entry.view.setBounds({ x, y: areaY, width: w, height: areaH });
     });
-    if (topbarView) win.contentView.addChildView(topbarView);
+    if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
     applyFrameRates();
     return;
   }
 
-  // MODO PRINCIPAL + ALTS (Palco grande à esquerda + demais empilhadas à direita)
   if (cfg.layout === "main") {
-    const mainSlot = activeSlots.find((s) => s.id === cfg.focusedSlot) || activeSlots[0];
-    const sideSlots = activeSlots.filter((s) => s.id !== mainSlot.id);
+    const mainSlot = dockedSlots.find((s) => s.id === cfg.focusedSlot) || dockedSlots[0];
+    const sideSlots = dockedSlots.filter((s) => s.id !== mainSlot.id);
     const mainW = Math.floor((contentW - GAP) * cfg.mainSplit);
     const sideX = mainW + GAP;
     const sideW = contentW - sideX;
@@ -294,19 +445,18 @@ function layoutViews() {
       entry.view.setBounds({ x: sideX, y, width: sideW, height: h });
     });
 
-    if (topbarView) win.contentView.addChildView(topbarView);
+    if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
     applyFrameRates();
     return;
   }
 
-  // MODO GRADE ADAPTATIVA (Se ajusta perfeitamente para 2, 3 ou 4 contas!)
   if (count === 2) {
     if (cfg.duoStyle === "stacked") {
       const halfH = Math.floor((areaH - GAP) / 2);
-      slotViews.get(activeSlots[0].id).view.setVisible(true);
-      slotViews.get(activeSlots[0].id).view.setBounds({ x: 0, y: areaY, width: contentW, height: halfH });
-      slotViews.get(activeSlots[1].id).view.setVisible(true);
-      slotViews.get(activeSlots[1].id).view.setBounds({
+      slotViews.get(dockedSlots[0].id).view.setVisible(true);
+      slotViews.get(dockedSlots[0].id).view.setBounds({ x: 0, y: areaY, width: contentW, height: halfH });
+      slotViews.get(dockedSlots[1].id).view.setVisible(true);
+      slotViews.get(dockedSlots[1].id).view.setBounds({
         x: 0,
         y: areaY + halfH + GAP,
         width: contentW,
@@ -314,10 +464,10 @@ function layoutViews() {
       });
     } else {
       const halfW = Math.floor((contentW - GAP) / 2);
-      slotViews.get(activeSlots[0].id).view.setVisible(true);
-      slotViews.get(activeSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: areaH });
-      slotViews.get(activeSlots[1].id).view.setVisible(true);
-      slotViews.get(activeSlots[1].id).view.setBounds({
+      slotViews.get(dockedSlots[0].id).view.setVisible(true);
+      slotViews.get(dockedSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: areaH });
+      slotViews.get(dockedSlots[1].id).view.setVisible(true);
+      slotViews.get(dockedSlots[1].id).view.setBounds({
         x: halfW + GAP,
         y: areaY,
         width: contentW - halfW - GAP,
@@ -327,26 +477,22 @@ function layoutViews() {
   } else if (count === 3) {
     const halfW = Math.floor((contentW - GAP) / 2);
     const halfH = Math.floor((areaH - GAP) / 2);
-
     if (cfg.trioStyle === "top-two") {
-      // 2 em cima + 1 larga embaixo
-      slotViews.get(activeSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: halfH });
-      slotViews.get(activeSlots[1].id).view.setBounds({ x: halfW + GAP, y: areaY, width: contentW - halfW - GAP, height: halfH });
-      slotViews.get(activeSlots[2].id).view.setBounds({ x: 0, y: areaY + halfH + GAP, width: contentW, height: areaH - halfH - GAP });
+      slotViews.get(dockedSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: halfH });
+      slotViews.get(dockedSlots[1].id).view.setBounds({ x: halfW + GAP, y: areaY, width: contentW - halfW - GAP, height: halfH });
+      slotViews.get(dockedSlots[2].id).view.setBounds({ x: 0, y: areaY + halfH + GAP, width: contentW, height: areaH - halfH - GAP });
     } else {
-      // 1 alta à esquerda + 2 empilhadas à direita (50% | 50%)
-      slotViews.get(activeSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: areaH });
-      slotViews.get(activeSlots[1].id).view.setBounds({ x: halfW + GAP, y: areaY, width: contentW - halfW - GAP, height: halfH });
-      slotViews.get(activeSlots[2].id).view.setBounds({
+      slotViews.get(dockedSlots[0].id).view.setBounds({ x: 0, y: areaY, width: halfW, height: areaH });
+      slotViews.get(dockedSlots[1].id).view.setBounds({ x: halfW + GAP, y: areaY, width: contentW - halfW - GAP, height: halfH });
+      slotViews.get(dockedSlots[2].id).view.setBounds({
         x: halfW + GAP,
         y: areaY + halfH + GAP,
         width: contentW - halfW - GAP,
         height: areaH - halfH - GAP
       });
     }
-    activeSlots.forEach((s) => slotViews.get(s.id).view.setVisible(true));
+    dockedSlots.forEach((s) => slotViews.get(s.id).view.setVisible(true));
   } else {
-    // 4 contas: Grade 2x2 clássica
     const halfW = Math.floor((contentW - GAP) / 2);
     const halfH = Math.floor((areaH - GAP) / 2);
     const rects = [
@@ -355,15 +501,80 @@ function layoutViews() {
       { x: 0, y: areaY + halfH + GAP, width: halfW, height: areaH - halfH - GAP },
       { x: halfW + GAP, y: areaY + halfH + GAP, width: contentW - halfW - GAP, height: areaH - halfH - GAP }
     ];
-    activeSlots.slice(0, 4).forEach((s, idx) => {
+    dockedSlots.slice(0, 4).forEach((s, idx) => {
       const entry = slotViews.get(s.id);
       entry.view.setVisible(true);
       entry.view.setBounds(rects[idx]);
     });
   }
 
-  if (topbarView) win.contentView.addChildView(topbarView);
+  if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
   applyFrameRates();
+}
+
+// ============================================================================
+// 5. POPOUT PARA 2º MONITOR (Move a MESMA WebContentsView — 0 MB extra!)
+// ============================================================================
+function togglePopoutSlot(slotId, appIcon) {
+  const slot = cfg.slots.find((s) => s.id === slotId);
+  const entry = slotViews.get(slotId);
+  if (!slot || !entry) return;
+
+  if (popoutWindows.has(slotId)) {
+    const pw = popoutWindows.get(slotId);
+    popoutWindows.delete(slotId);
+    if (!pw.isDestroyed()) {
+      try { pw.contentView.removeChildView(entry.view); } catch {}
+      pw.destroy();
+    }
+    if (win && !win.isDestroyed()) {
+      win.contentView.addChildView(entry.view);
+    }
+    layoutViews();
+    pushState();
+    return;
+  }
+
+  try {
+    win.contentView.removeChildView(entry.view);
+  } catch {}
+
+  const pw = new BaseWindow({
+    width: 960,
+    height: 640,
+    minWidth: 480,
+    minHeight: 360,
+    autoHideMenuBar: true,
+    title: `${slot.name} — PokeQuad`,
+    backgroundColor: "#09090b",
+    icon: appIcon
+  });
+
+  popoutWindows.set(slotId, pw);
+  pw.contentView.addChildView(entry.view);
+  const [pwW, pwH] = pw.getContentSize();
+  entry.view.setVisible(true);
+  entry.view.setBounds({ x: 0, y: 0, width: pwW, height: pwH });
+
+  pw.on("resize", () => {
+    if (!pw.isDestroyed() && slotViews.has(slotId)) {
+      const [w, h] = pw.getContentSize();
+      slotViews.get(slotId).view.setBounds({ x: 0, y: 0, width: w, height: h });
+    }
+  });
+
+  pw.on("close", () => {
+    popoutWindows.delete(slotId);
+    if (!isQuitting && slotViews.has(slotId) && win && !win.isDestroyed()) {
+      try { pw.contentView.removeChildView(entry.view); } catch {}
+      win.contentView.addChildView(entry.view);
+      layoutViews();
+      pushState();
+    }
+  });
+
+  layoutViews();
+  pushState();
 }
 
 function createSlotView(slotCfg) {
@@ -394,7 +605,15 @@ function createSlotView(slotCfg) {
   const wc = view.webContents;
   wc.setUserAgent(cleanUserAgent(wc.getUserAgent()));
 
-  const entry = { view, status: "loading", retryTimer: null };
+  const now = Date.now();
+  const entry = {
+    view,
+    status: "loading",
+    startedAt: now,
+    lastFocusAt: now,
+    ramMb: 0,
+    retryTimer: null
+  };
   slotViews.set(slotCfg.id, entry);
 
   wc.setWindowOpenHandler(({ url }) => {
@@ -421,13 +640,13 @@ function createSlotView(slotCfg) {
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         shell.openExternal(url).catch(() => {});
       }
-    } catch {
-      // URL inválida
-    }
+    } catch {}
     return { action: "deny" };
   });
 
   wc.on("focus", () => {
+    entry.lastFocusAt = Date.now();
+    clearSlotAlert(slotCfg.id);
     if (activeSlotId !== slotCfg.id) {
       activeSlotId = slotCfg.id;
       syncAudioModes();
@@ -443,6 +662,7 @@ function createSlotView(slotCfg) {
 
   wc.on("did-finish-load", () => {
     entry.status = "online";
+    entry.startedAt = Date.now();
     wc.setZoomFactor(slotCfg.zoom);
     syncAudioModes();
     applyFrameRates();
@@ -473,7 +693,23 @@ function createSlotView(slotCfg) {
   });
 
   wc.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || !input.alt) return;
+    if (input.type !== "keyDown") return;
+
+    if (input.key === "F11") {
+      event.preventDefault();
+      toggleImmersiveF11();
+      return;
+    }
+
+    if (input.control && input.shift && input.key.toLowerCase() === "l") {
+      event.preventDefault();
+      vault.fillIntoPage(slotCfg.id, wc).then((res) => {
+        sendToast(res.ok ? `Login preenchido em ${slotCfg.name}` : res.reason || "Sem login salvo");
+      });
+      return;
+    }
+
+    if (!input.alt) return;
     if (input.key === "0") {
       event.preventDefault();
       setLayout("grid");
@@ -483,12 +719,8 @@ function createSlotView(slotCfg) {
     } else if (["1", "2", "3", "4"].includes(input.key)) {
       event.preventDefault();
       const id = Number(input.key);
-      if (input.shift) {
-        // Alt+Shift+1..4 coloca aquela conta como Principal no modo Main
-        setLayout("main", id);
-      } else {
-        setLayout("focus", id);
-      }
+      if (input.shift) setLayout("main", id);
+      else setLayout("focus", id);
     }
   });
 
@@ -498,15 +730,20 @@ function createSlotView(slotCfg) {
 }
 
 function destroySlotView(slotId) {
+  if (popoutWindows.has(slotId)) {
+    const pw = popoutWindows.get(slotId);
+    popoutWindows.delete(slotId);
+    if (!pw.isDestroyed()) pw.destroy();
+  }
   const entry = slotViews.get(slotId);
   if (!entry) return;
   if (entry.retryTimer) clearTimeout(entry.retryTimer);
+  if (watcherEngine) watcherEngine.forgetSlot(slotId);
+  clearSlotAlert(slotId);
   try {
     win.contentView.removeChildView(entry.view);
     entry.view.webContents.close({ waitForBeforeUnload: false });
-  } catch {
-    // Já fechado
-  }
+  } catch {}
   slotViews.delete(slotId);
 }
 
@@ -546,6 +783,7 @@ function setLayout(layout, slotId) {
     }
     cfg.focusedSlot = slotId;
     activeSlotId = slotId;
+    clearSlotAlert(slotId);
   }
   syncAudioModes();
   configStore.saveSoon();
@@ -563,11 +801,8 @@ function applyProfile(profileId) {
   for (const slot of cfg.slots) {
     const wantEnabled = prof.activeSlots.includes(slot.id);
     slot.enabled = wantEnabled;
-    if (wantEnabled) {
-      createSlotView(slot);
-    } else {
-      destroySlotView(slot.id);
-    }
+    if (wantEnabled) createSlotView(slot);
+    else destroySlotView(slot.id);
   }
 
   if (prof.activeSlots.length > 0 && !prof.activeSlots.includes(cfg.focusedSlot)) {
@@ -589,11 +824,8 @@ function toggleSlotEnabled(slotId) {
   const slot = cfg.slots.find((s) => s.id === slotId);
   if (!slot) return;
   slot.enabled = !slot.enabled;
-  if (slot.enabled) {
-    createSlotView(slot);
-  } else {
-    destroySlotView(slot.id);
-  }
+  if (slot.enabled) createSlotView(slot);
+  else destroySlotView(slot.id);
   syncAudioModes();
   configStore.saveSoon();
   layoutViews();
@@ -616,7 +848,7 @@ function setSlotZoom(slotId, zoomFactor) {
 }
 
 // ============================================================================
-// 4. MENUS DE CONTEXTO MINIMALISTAS (Layouts, Perfis, Contas e Configurações)
+// 6. MENUS MINIMALISTAS NATIVOS (Layouts, Perfis, Watchers, Cofre e Configs)
 // ============================================================================
 function showLayoutMenu() {
   if (!win || win.isDestroyed()) return;
@@ -646,6 +878,12 @@ function showLayoutMenu() {
       click: () => setLayout("focus", activeSlotId)
     },
     { type: "separator" },
+    {
+      label: "Modo Imersivo Sem Barra — F11",
+      type: "checkbox",
+      checked: immersiveF11,
+      click: () => toggleImmersiveF11()
+    },
     {
       label: "Conta no Palco Principal",
       submenu: cfg.slots.map((s) => ({
@@ -685,7 +923,10 @@ function showProfilesMenu() {
       label: "Salvar configuração atual como novo Perfil...",
       click: () => {
         if (topbarView && !topbarView.webContents.isDestroyed()) {
-          topbarView.webContents.send("pq:prompt-profile");
+          topbarView.webContents.send("pq:prompt-input", {
+            kind: "profile",
+            placeholder: "Nome do novo perfil..."
+          });
         }
       }
     }
@@ -721,9 +962,134 @@ function showProfilesMenu() {
   Menu.buildFromTemplate([...items, ...extra]).popup({ window: win });
 }
 
+function showWatchersMenu() {
+  if (!win || win.isDestroyed()) return;
+  const hasHook = watcherEngine && watcherEngine.hasWebhook();
+
+  const phraseItems = (cfg.watchers || []).map((w) => ({
+    label: `"${w.text}"`,
+    type: "checkbox",
+    checked: w.enabled,
+    click: () => {
+      w.enabled = !w.enabled;
+      configStore.saveSoon();
+      pushState();
+    }
+  }));
+
+  const removeItems = (cfg.watchers || []).map((w) => ({
+    label: `Remover "${w.text}"`,
+    click: () => {
+      cfg.watchers = cfg.watchers.filter((item) => item.id !== w.id);
+      configStore.saveSoon();
+      pushState();
+    }
+  }));
+
+  const template = [
+    {
+      label: "Vigia de Palavras na Tela (Ativo)",
+      type: "checkbox",
+      checked: cfg.watchersEnabled,
+      click: () => {
+        cfg.watchersEnabled = !cfg.watchersEnabled;
+        configStore.saveSoon();
+        pushState();
+      }
+    },
+    { type: "separator" },
+    ...phraseItems,
+    { type: "separator" },
+    {
+      label: "+ Vigiar nova palavra ou frase...",
+      click: () => {
+        if (topbarView && !topbarView.webContents.isDestroyed()) {
+          topbarView.webContents.send("pq:prompt-input", {
+            kind: "watcher",
+            placeholder: "Palavra na tela (ex: Boss)..."
+          });
+        }
+      }
+    },
+    ...(removeItems.length > 0 ? [{ label: "Remover palavra vigiada", submenu: removeItems }] : []),
+    ...(slotAlerts.size > 0
+      ? [
+          {
+            label: `Limpar alertas ativos (${slotAlerts.size})`,
+            click: () => {
+              slotAlerts.clear();
+              updateTrayIcon();
+              pushState();
+            }
+          }
+        ]
+      : []),
+    { type: "separator" },
+    {
+      label: "Notificação nativa do Windows",
+      type: "checkbox",
+      checked: cfg.notifyWindows,
+      click: () => {
+        cfg.notifyWindows = !cfg.notifyWindows;
+        configStore.saveSoon();
+      }
+    },
+    {
+      label: hasHook ? "Discord Webhook (Configurado ✓)" : "Discord Webhook (Opcional)",
+      submenu: [
+        {
+          label: "Colar URL do Webhook da Área de Transferência",
+          click: () => {
+            const clip = clipboard.readText().trim();
+            const res = watcherEngine.setWebhookUrl(clip);
+            sendToast(res.ok ? "Webhook do Discord salvo!" : res.error);
+          }
+        },
+        {
+          label: "Enviar alerta de teste no Discord",
+          enabled: hasHook,
+          click: async () => {
+            const ok = await watcherEngine.sendDiscord("✅ **PokeQuad Deck** conectado! Os alertas das suas contas chegarão aqui.");
+            sendToast(ok ? "Teste enviado pro Discord!" : "Falha ao enviar pro Discord");
+          }
+        },
+        {
+          label: "Remover Webhook do Discord",
+          enabled: hasHook,
+          click: () => {
+            watcherEngine.setWebhookUrl("");
+            sendToast("Webhook removido");
+          }
+        }
+      ]
+    }
+  ];
+
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
 function showSettingsMenu() {
   if (!win || win.isDestroyed()) return;
   const menu = Menu.buildFromTemplate([
+    {
+      label: "RAM Guard (Auto-reciclar aba pesada quando ociosa)",
+      submenu: [
+        { label: "Acima de 260 MB por aba", type: "radio", checked: cfg.autoReloadMb === 260, click: () => { cfg.autoReloadMb = 260; configStore.saveSoon(); } },
+        { label: "Acima de 320 MB por aba (Recomendado)", type: "radio", checked: cfg.autoReloadMb === 320, click: () => { cfg.autoReloadMb = 320; configStore.saveSoon(); } },
+        { label: "Acima de 400 MB por aba", type: "radio", checked: cfg.autoReloadMb === 400, click: () => { cfg.autoReloadMb = 400; configStore.saveSoon(); } },
+        { label: "Desativado", type: "radio", checked: cfg.autoReloadMb === 0, click: () => { cfg.autoReloadMb = 0; configStore.saveSoon(); } }
+      ]
+    },
+    {
+      label: "Limpeza Automática de Cache",
+      submenu: [
+        { label: "A cada 10 minutos", type: "radio", checked: cfg.autoTrimMinutes === 10, click: () => { cfg.autoTrimMinutes = 10; configStore.saveSoon(); scheduleAutoTrim(); } },
+        { label: "A cada 15 minutos (Padrão)", type: "radio", checked: cfg.autoTrimMinutes === 15, click: () => { cfg.autoTrimMinutes = 15; configStore.saveSoon(); scheduleAutoTrim(); } },
+        { label: "A cada 30 minutos", type: "radio", checked: cfg.autoTrimMinutes === 30, click: () => { cfg.autoTrimMinutes = 30; configStore.saveSoon(); scheduleAutoTrim(); } },
+        { label: "Desativada", type: "radio", checked: cfg.autoTrimMinutes === 0, click: () => { cfg.autoTrimMinutes = 0; configStore.saveSoon(); scheduleAutoTrim(); } }
+      ]
+    },
+    { type: "separator" },
     {
       label: "Controle de Áudio",
       submenu: [
@@ -750,58 +1116,36 @@ function showSettingsMenu() {
     {
       label: "Formato para 3 Contas na Grade",
       submenu: [
-        {
-          label: "1 Grande à Esquerda + 2 à Direita",
-          type: "radio",
-          checked: cfg.trioStyle === "main-left",
-          click: () => { cfg.trioStyle = "main-left"; configStore.saveSoon(); layoutViews(); }
-        },
-        {
-          label: "2 no Topo + 1 Larga na Base",
-          type: "radio",
-          checked: cfg.trioStyle === "top-two",
-          click: () => { cfg.trioStyle = "top-two"; configStore.saveSoon(); layoutViews(); }
-        },
-        {
-          label: "3 Colunas Verticais Iguais",
-          type: "radio",
-          checked: cfg.trioStyle === "columns",
-          click: () => { cfg.trioStyle = "columns"; configStore.saveSoon(); layoutViews(); }
-        }
+        { label: "1 Grande à Esquerda + 2 à Direita", type: "radio", checked: cfg.trioStyle === "main-left", click: () => { cfg.trioStyle = "main-left"; configStore.saveSoon(); layoutViews(); } },
+        { label: "2 no Topo + 1 Larga na Base", type: "radio", checked: cfg.trioStyle === "top-two", click: () => { cfg.trioStyle = "top-two"; configStore.saveSoon(); layoutViews(); } },
+        { label: "3 Colunas Verticais Iguais", type: "radio", checked: cfg.trioStyle === "columns", click: () => { cfg.trioStyle = "columns"; configStore.saveSoon(); layoutViews(); } }
       ]
     },
     {
       label: "Formato para 2 Contas na Grade",
       submenu: [
-        {
-          label: "Lado a Lado (Esquerda | Direita)",
-          type: "radio",
-          checked: cfg.duoStyle === "side-by-side",
-          click: () => { cfg.duoStyle = "side-by-side"; configStore.saveSoon(); layoutViews(); }
-        },
-        {
-          label: "Empilhadas (Cima / Baixo)",
-          type: "radio",
-          checked: cfg.duoStyle === "stacked",
-          click: () => { cfg.duoStyle = "stacked"; configStore.saveSoon(); layoutViews(); }
-        }
+        { label: "Lado a Lado (Esquerda | Direita)", type: "radio", checked: cfg.duoStyle === "side-by-side", click: () => { cfg.duoStyle = "side-by-side"; configStore.saveSoon(); layoutViews(); } },
+        { label: "Empilhadas (Cima / Baixo)", type: "radio", checked: cfg.duoStyle === "stacked", click: () => { cfg.duoStyle = "stacked"; configStore.saveSoon(); layoutViews(); } }
       ]
     },
     { type: "separator" },
     {
-      label: "Limpeza Automática de RAM",
-      submenu: [
-        { label: "A cada 10 minutos", type: "radio", checked: cfg.autoTrimMinutes === 10, click: () => { cfg.autoTrimMinutes = 10; configStore.saveSoon(); scheduleAutoTrim(); } },
-        { label: "A cada 15 minutos (Padrão)", type: "radio", checked: cfg.autoTrimMinutes === 15, click: () => { cfg.autoTrimMinutes = 15; configStore.saveSoon(); scheduleAutoTrim(); } },
-        { label: "A cada 30 minutos", type: "radio", checked: cfg.autoTrimMinutes === 30, click: () => { cfg.autoTrimMinutes = 30; configStore.saveSoon(); scheduleAutoTrim(); } },
-        { label: "Desativada", type: "radio", checked: cfg.autoTrimMinutes === 0, click: () => { cfg.autoTrimMinutes = 0; configStore.saveSoon(); scheduleAutoTrim(); } }
-      ]
+      label: "Recarregar contas ao voltar da Suspensão (Wake-up)",
+      type: "checkbox",
+      checked: cfg.wakeReload,
+      click: () => { cfg.wakeReload = !cfg.wakeReload; configStore.saveSoon(); }
     },
     {
       label: "Auto-reconectar se cair internet",
       type: "checkbox",
       checked: cfg.autoReconnect,
       click: () => { cfg.autoReconnect = !cfg.autoReconnect; configStore.saveSoon(); }
+    },
+    {
+      label: "Atalho Global Boss Key (Alt+B esconde e muta tudo)",
+      type: "checkbox",
+      checked: cfg.bossKeyEnabled,
+      click: () => { cfg.bossKeyEnabled = !cfg.bossKeyEnabled; configStore.saveSoon(); syncBossShortcut(); }
     },
     {
       label: "Minimizar para bandeja ao clicar no X",
@@ -835,27 +1179,80 @@ function showSettingsMenu() {
   menu.popup({ window: win });
 }
 
-function showSlotContextMenu(slotId) {
+function showSlotContextMenu(slotId, appIcon) {
   const slot = cfg.slots.find((s) => s.id === slotId);
   if (!slot || !win || win.isDestroyed()) return;
 
+  computeRamMb();
   const isFocused = cfg.layout === "focus" && cfg.focusedSlot === slot.id;
+  const isPopout = popoutWindows.has(slot.id);
   const entry = slotViews.get(slot.id);
+  const hasSaved = vault.has(slot.id);
+  const savedUser = vault.usernameOf(slot.id);
 
   const menu = Menu.buildFromTemplate([
     {
-      label: slot.enabled ? "Fechar conta (Liberar ~180 MB de RAM)" : "Abrir / Iniciar esta conta",
+      label: `${slot.name}${entry && entry.ramMb ? `  ·  ${entry.ramMb} MB` : ""}`,
+      enabled: false
+    },
+    { type: "separator" },
+    {
+      label: slot.enabled ? "Fechar conta (Liberar RAM)" : "Abrir / Iniciar esta conta",
       click: () => toggleSlotEnabled(slot.id)
+    },
+    {
+      label: isPopout
+        ? "Reintegrar conta à janela principal"
+        : "Destacar em janela solta (2º Monitor)",
+      enabled: slot.enabled,
+      click: () => togglePopoutSlot(slot.id, appIcon)
+    },
+    { type: "separator" },
+    {
+      label: hasSaved ? `Cofre de Login (${savedUser})` : "Cofre de Login (DPAPI)",
+      enabled: slot.enabled,
+      submenu: [
+        {
+          label: "Preencher login salvo agora (Ctrl+Shift+L)",
+          enabled: Boolean(hasSaved && entry),
+          click: async () => {
+            const res = await vault.fillIntoPage(slot.id, entry.view.webContents);
+            sendToast(res.ok ? `Credenciais preenchidas em ${slot.name}` : res.reason);
+          }
+        },
+        {
+          label: "Salvar usuário/senha digitados agora nos campos da tela",
+          enabled: Boolean(entry),
+          click: async () => {
+            const res = await vault.captureFromPage(slot.id, entry.view.webContents);
+            sendToast(
+              res.ok
+                ? `Login "${res.username}" criptografado no Cofre!`
+                : res.reason || "Digite nos campos da tela primeiro"
+            );
+            pushState();
+          }
+        },
+        {
+          label: "Apagar login salvo desta conta",
+          enabled: hasSaved,
+          click: () => {
+            vault.remove(slot.id);
+            sendToast(`Login removido de ${slot.name}`);
+            pushState();
+          }
+        }
+      ]
     },
     { type: "separator" },
     {
       label: isFocused ? "Voltar para Grade (Alt+0)" : `Focar tela cheia (Alt+${slot.id})`,
-      enabled: slot.enabled,
+      enabled: slot.enabled && !isPopout,
       click: () => setLayout(isFocused ? "grid" : "focus", slot.id)
     },
     {
       label: `Colocar como Principal no Layout Main (Alt+Shift+${slot.id})`,
-      enabled: slot.enabled,
+      enabled: slot.enabled && !isPopout,
       click: () => setLayout("main", slot.id)
     },
     {
@@ -911,9 +1308,14 @@ function showSlotContextMenu(slotId) {
 function showFromTray() {
   if (!win || win.isDestroyed()) return;
   inTrayMode = false;
+  bossMutedOverride = false;
   win.setSkipTaskbar(false);
   win.show();
   win.focus();
+  for (const pw of popoutWindows.values()) {
+    if (!pw.isDestroyed()) pw.show();
+  }
+  syncAudioModes();
   applyFrameRates();
   pushState();
 }
@@ -928,13 +1330,15 @@ function hideToTray() {
 }
 
 function setupTray(icon) {
-  const trayImg = typeof icon === "string"
+  trayNormalImg = typeof icon === "string"
     ? nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
     : icon.resize({ width: 16, height: 16 });
-  tray = new Tray(trayImg);
+  trayAlertImg = createAppIcon(32, true).resize({ width: 16, height: 16 });
+
+  tray = new Tray(trayNormalImg);
   tray.setToolTip("PokeQuad Deck");
   const menu = Menu.buildFromTemplate([
-    { label: "Mostrar janela", click: () => showFromTray() },
+    { label: "Mostrar janela (ou Alt+B)", click: () => showFromTray() },
     {
       label: "Grade Adaptativa",
       click: () => {
@@ -959,7 +1363,7 @@ function setupTray(icon) {
   tray.on("click", () => (win.isVisible() ? hideToTray() : showFromTray()));
 }
 
-function registerIpc() {
+function registerIpc(appIcon) {
   ipcMain.handle("pq:get-state", () => {
     computeRamMb();
     return buildState();
@@ -976,13 +1380,10 @@ function registerIpc() {
     return buildState();
   });
 
-  ipcMain.handle("pq:layout-menu", () => {
-    showLayoutMenu();
-  });
-
-  ipcMain.handle("pq:profiles-menu", () => {
-    showProfilesMenu();
-  });
+  ipcMain.handle("pq:layout-menu", () => showLayoutMenu());
+  ipcMain.handle("pq:profiles-menu", () => showProfilesMenu());
+  ipcMain.handle("pq:watchers-menu", () => showWatchersMenu());
+  ipcMain.handle("pq:settings-menu", () => showSettingsMenu());
 
   ipcMain.handle("pq:save-profile", (_ev, { name }) => {
     const clean = typeof name === "string" ? name.trim().slice(0, 28) : "";
@@ -998,16 +1399,37 @@ function registerIpc() {
     });
     cfg.activeProfileId = id;
     configStore.saveSoon();
+    sendToast(`Perfil "${clean}" salvo`);
     pushState();
     return buildState();
   });
 
-  ipcMain.handle("pq:settings-menu", () => {
-    showSettingsMenu();
+  ipcMain.handle("pq:add-watcher", (_ev, { text }) => {
+    const clean = typeof text === "string" ? text.trim().slice(0, 40) : "";
+    if (!clean) return buildState();
+    cfg.watchers.push({
+      id: `w-${crypto.randomBytes(4).toString("hex")}`,
+      text: clean,
+      enabled: true
+    });
+    cfg.watchersEnabled = true;
+    configStore.saveSoon();
+    sendToast(`Vigiando "${clean}"`);
+    pushState();
+    return buildState();
   });
 
   ipcMain.handle("pq:toggle-slot", (_ev, { slotId }) => {
     toggleSlotEnabled(slotId);
+    return buildState();
+  });
+
+  ipcMain.handle("pq:ack-slot", (_ev, { slotId }) => {
+    clearSlotAlert(slotId);
+    if (popoutWindows.has(slotId)) {
+      const pw = popoutWindows.get(slotId);
+      if (!pw.isDestroyed()) pw.focus();
+    }
     return buildState();
   });
 
@@ -1047,6 +1469,9 @@ function registerIpc() {
     const slot = cfg.slots.find((s) => s.id === slotId);
     if (slot && typeof name === "string" && name.trim()) {
       slot.name = name.trim().slice(0, 20);
+      if (popoutWindows.has(slot.id) && !popoutWindows.get(slot.id).isDestroyed()) {
+        popoutWindows.get(slot.id).setTitle(`${slot.name} — PokeQuad`);
+      }
       configStore.saveSoon();
       pushState();
     }
@@ -1054,7 +1479,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("pq:slot-menu", (_ev, { slotId }) => {
-    showSlotContextMenu(slotId);
+    showSlotContextMenu(slotId, appIcon);
   });
 
   ipcMain.handle("pq:toggle-eco", () => {
@@ -1105,13 +1530,14 @@ app.whenReady().then(() => {
   app.setAppUserModelId("com.pokequad.deck");
   Menu.setApplicationMenu(null);
   cfg = configStore.load();
+  vault.load();
   app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
 
   psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
 
   const icoPath = path.join(ROOT_DIR, "assets", "pokequad.ico");
   const appIcon = fs.existsSync(icoPath) ? icoPath : createAppIcon(64);
-  registerIpc();
+  registerIpc(appIcon);
 
   win = new BaseWindow({
     width: cfg.window.width,
@@ -1142,16 +1568,76 @@ app.whenReady().then(() => {
   win.contentView.addChildView(topbarView);
   topbarView.webContents.loadFile(path.join(__dirname, "..", "renderer", "topbar.html"));
 
+  topbarView.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11") {
+      event.preventDefault();
+      toggleImmersiveF11();
+    }
+  });
+
   for (const slot of cfg.slots) {
     if (slot.enabled) createSlotView(slot);
   }
 
   layoutViews();
-  if (!IS_SMOKE) setupTray(appIcon);
+  if (!IS_SMOKE) {
+    setupTray(appIcon);
+    syncBossShortcut();
+  }
+
+  // Inicializa Vigia Leve de Palavras na Tela (Fase 2)
+  watcherEngine = new WatcherEngine({
+    getConfig: () => cfg,
+    saveConfig: () => configStore.saveSoon(),
+    getTargets: () =>
+      cfg.slots
+        .filter((s) => s.enabled && slotViews.has(s.id))
+        .map((s) => ({
+          slotId: s.id,
+          slotName: s.name,
+          wc: slotViews.get(s.id).view.webContents
+        })),
+    onAlert: ({ slotId, phrase, focusNow }) => {
+      if (focusNow) {
+        clearSlotAlert(slotId);
+        showFromTray();
+        if (popoutWindows.has(slotId)) {
+          const pw = popoutWindows.get(slotId);
+          if (!pw.isDestroyed()) pw.focus();
+        } else {
+          setLayout(cfg.layout === "grid" ? "grid" : "focus", slotId);
+        }
+        return;
+      }
+      if (phrase) {
+        slotAlerts.set(slotId, phrase);
+        updateTrayIcon();
+        pushState();
+      }
+    },
+    appIcon
+  });
+  watcherEngine.start();
+
+  // Wake-up Guard (Fase 1): recarrega conexões congeladas após o PC voltar de suspensão
+  powerMonitor.on("resume", () => {
+    if (!cfg.wakeReload) return;
+    setTimeout(() => {
+      let idx = 0;
+      for (const entry of slotViews.values()) {
+        if (!entry.view.webContents.isDestroyed()) {
+          setTimeout(() => {
+            if (!entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
+          }, idx * 1500);
+          idx++;
+        }
+      }
+    }, 4500);
+  });
 
   win.on("resize", () => {
     layoutViews();
-    if (!win.isMaximized()) {
+    if (!win.isMaximized() && !immersiveF11) {
       const [w, h] = win.getSize();
       cfg.window.width = w;
       cfg.window.height = h;
@@ -1192,27 +1678,43 @@ app.whenReady().then(() => {
   }, 5000);
   metricsTimer.unref();
 
+  ramGuardTimer = setInterval(() => {
+    runAutoRamGuard();
+  }, 30000);
+  ramGuardTimer.unref();
+
   scheduleAutoTrim();
 
   if (IS_SMOKE) {
     setTimeout(async () => {
       computeRamMb();
+      const st = buildState();
       const report = {
         ok: true,
         url: POKEIDLE_URL,
         ramMb,
         processCount: app.getAppMetrics().length,
-        slots: buildState().slots.map((s) => ({ id: s.id, status: s.status }))
+        watchersActive: st.activeWatchersCount,
+        slots: st.slots.map((s) => ({ id: s.id, status: s.status, slotRamMb: s.ramMb }))
       };
       console.log("SMOKE_REPORT=" + JSON.stringify(report));
       isQuitting = true;
       app.quit();
-    }, 4500);
+    }, 5000);
   }
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  if (watcherEngine) watcherEngine.stop();
 });
 
 app.on("before-quit", () => {
   isQuitting = true;
+  for (const pw of popoutWindows.values()) {
+    if (!pw.isDestroyed()) pw.destroy();
+  }
+  popoutWindows.clear();
   if (psBlockerId !== null && powerSaveBlocker.isStarted(psBlockerId)) {
     powerSaveBlocker.stop(psBlockerId);
   }

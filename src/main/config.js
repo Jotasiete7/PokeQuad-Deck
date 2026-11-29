@@ -50,6 +50,13 @@ const DEFAULT_PROFILES = [
   }
 ];
 
+const DEFAULT_WATCHERS = [
+  { id: "w-shiny", text: "Shiny", enabled: true },
+  { id: "w-human", text: "Confirme que é humano", enabled: true },
+  { id: "w-disc", text: "Desconectado", enabled: true },
+  { id: "w-full", text: "inventário cheio", enabled: false }
+];
+
 const VALID_LAYOUTS = ["grid", "main", "columns", "focus"];
 const VALID_TRIO = ["main-left", "top-two", "columns"];
 const VALID_DUO = ["side-by-side", "stacked"];
@@ -98,6 +105,7 @@ class ConfigStore {
     const focused = Number(src.focusedSlot);
     const mainSplit = Number(src.mainSplit);
     const autoTrim = Number(src.autoTrimMinutes);
+    const autoReloadMb = Number(src.autoReloadMb);
 
     let profiles = DEFAULT_PROFILES;
     if (Array.isArray(src.profiles) && src.profiles.length > 0) {
@@ -116,6 +124,19 @@ class ConfigStore {
       if (cleaned.length > 0) profiles = cleaned;
     }
 
+    let watchers = DEFAULT_WATCHERS;
+    if (Array.isArray(src.watchers)) {
+      const cleanedW = src.watchers
+        .filter((w) => w && typeof w.id === "string" && typeof w.text === "string" && w.text.trim())
+        .slice(0, 20)
+        .map((w) => ({
+          id: w.id.slice(0, 32),
+          text: w.text.trim().slice(0, 40),
+          enabled: w.enabled !== false
+        }));
+      if (cleanedW.length > 0 || src.watchers.length === 0) watchers = cleanedW;
+    }
+
     return {
       url: POKEIDLE_URL,
       layout: VALID_LAYOUTS.includes(src.layout) ? src.layout : "grid",
@@ -127,7 +148,13 @@ class ConfigStore {
       ecoMode: src.ecoMode !== false,
       closeToTray: src.closeToTray !== false,
       autoReconnect: src.autoReconnect !== false,
+      wakeReload: src.wakeReload !== false,
+      bossKeyEnabled: src.bossKeyEnabled !== false,
       autoTrimMinutes: [0, 10, 15, 30].includes(autoTrim) ? autoTrim : 15,
+      autoReloadMb: [0, 260, 320, 400].includes(autoReloadMb) ? autoReloadMb : 320,
+      watchersEnabled: src.watchersEnabled !== false,
+      notifyWindows: src.notifyWindows !== false,
+      discordWebhookEnc: typeof src.discordWebhookEnc === "string" ? src.discordWebhookEnc : "",
       activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId : "quad-2x2",
       window: {
         width: Number.isFinite(win.width) && win.width >= 800 ? Math.round(win.width) : 1440,
@@ -135,7 +162,8 @@ class ConfigStore {
         maximized: Boolean(win.maximized)
       },
       slots,
-      profiles
+      profiles,
+      watchers
     };
   }
 
@@ -160,7 +188,7 @@ class ConfigStore {
       fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), "utf8");
       fs.renameSync(tmp, this.file);
     } catch {
-      // Ignora falha transitória de escrita
+      // Ignora falha transitória de disco
     }
   }
 }

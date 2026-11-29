@@ -11,7 +11,7 @@
     <!-- Left: Layout Switcher + Profiles + Clean Ghost Account Tabs -->
     <div class="left no-drag">
       <div class="split-pill">
-        <button id="btn-layout" class="ghost-btn view-btn active" title="Alternar Grade / Principal+Alts (Clique direito para mais layouts)">
+        <button id="btn-layout" class="ghost-btn view-btn active" title="Alternar Grade / Principal+Alts (F11 = Tela Cheia Sem Barra)">
           <svg id="layout-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="2" width="5" height="5" rx="1" />
             <rect x="9" y="2" width="5" height="5" rx="1" />
@@ -25,7 +25,7 @@
         </button>
       </div>
 
-      <button id="btn-profiles" class="ghost-btn" title="Perfis salvos (1, 2, 3 ou 4 contas e layouts)">
+      <button id="btn-profiles" class="ghost-btn" title="Perfis salvos (1, 2, 3 ou 4 contas)">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2.5 5.5 8 2.5l5.5 3L8 8.5z" />
           <path d="M2.5 8.8 8 11.8l5.5-3" />
@@ -35,8 +35,8 @@
         <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>
       </button>
 
-      <div id="profile-save-box" class="profile-save-box hidden">
-        <input id="profile-name-input" class="rename-input profile-input" type="text" maxlength="28" placeholder="Nome do perfil..." />
+      <div id="inline-prompt-box" class="profile-save-box hidden">
+        <input id="inline-prompt-input" class="rename-input profile-input" type="text" maxlength="36" placeholder="Digite..." />
       </div>
 
       <span class="sep"></span>
@@ -44,10 +44,12 @@
       <nav id="slots" class="slots" aria-label="Contas"></nav>
     </div>
 
-    <!-- Center: Clean Draggable Space -->
-    <div class="drag-spacer"></div>
+    <!-- Center: Clean Draggable Space + Whisper Toast -->
+    <div class="drag-spacer">
+      <span id="toast" class="toast"></span>
+    </div>
 
-    <!-- Right: Minimalist Telemetry + Settings + Window Caption -->
+    <!-- Right: Minimalist Telemetry + Watchers + Settings + Window Caption -->
     <div class="right no-drag">
       <div class="zoom-group" title="Zoom da conta ativa">
         <button id="zoom-out" class="micro-icon" aria-label="Diminuir zoom">
@@ -72,6 +74,14 @@
         <span id="ram-val">-- MB</span>
       </button>
 
+      <button id="btn-watchers" class="icon-action watcher-btn" title="Vigia de Palavras & Alertas (Shiny, Boss, Discord)">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 6a4 4 0 1 0-8 0c0 4-1.6 5.2-1.6 5.2h11.2S12 10 12 6" />
+          <path d="M6.8 13.2a1.4 1.4 0 0 0 2.4 0" />
+        </svg>
+        <span id="watcher-dot" class="watcher-dot hidden"></span>
+      </button>
+
       <button id="btn-reload-all" class="icon-action" title="Recarregar todas as contas abertas">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
@@ -79,14 +89,14 @@
         </svg>
       </button>
 
-      <button id="btn-settings" class="icon-action" title="Configurações (Áudio, Grade 2/3 contas, Limpeza RAM, Comportamento)">
+      <button id="btn-settings" class="icon-action" title="Configurações (RAM Guard, Áudio, Wake-up, Boss Key Alt+B)">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="8" cy="8" r="2.2" />
           <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
         </svg>
       </button>
 
-      <button id="btn-tray" class="icon-action" title="Ocultar na bandeja do sistema (1 FPS)">
+      <button id="btn-tray" class="icon-action" title="Ocultar na bandeja (ou use Alt+B Boss Key)">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 2.5v7.5M5 7.2 8 10.2l3-3" />
           <path d="M3 13h10" />
