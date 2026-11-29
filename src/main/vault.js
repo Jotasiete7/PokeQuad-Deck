@@ -70,7 +70,8 @@ class CredentialVault {
   async captureFromPage(slotId, wc) {
     if (!wc || wc.isDestroyed()) return { ok: false, reason: "aba fechada" };
     const script = `(() => {
-      if (!location.hostname.endsWith(${JSON.stringify(ALLOWED_HOST)})) {
+      const h = location.hostname.toLowerCase();
+      if (h !== ${JSON.stringify(ALLOWED_HOST)} && !h.endsWith("." + ${JSON.stringify(ALLOWED_HOST)})) {
         return { ok: false, reason: "domínio inválido" };
       }
       const vis = (el) => {
@@ -111,7 +112,8 @@ class CredentialVault {
     if (!wc || wc.isDestroyed()) return { ok: false, reason: "aba fechada" };
 
     const fillCode = `(() => {
-      if (!location.hostname.endsWith(${JSON.stringify(ALLOWED_HOST)})) {
+      const h = location.hostname.toLowerCase();
+      if (h !== ${JSON.stringify(ALLOWED_HOST)} && !h.endsWith("." + ${JSON.stringify(ALLOWED_HOST)})) {
         return { ok: false, reason: "fora do pokeidle.io" };
       }
       const vis = (el) => {

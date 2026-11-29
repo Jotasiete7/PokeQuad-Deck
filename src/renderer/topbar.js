@@ -3,6 +3,11 @@
 let currentState = null;
 let editingSlotId = null;
 let toastTimer = null;
+let lastLayoutSig = "";
+let lastMaximized = null;
+
+/** @type {Map<number, { tab: HTMLElement, dot: HTMLElement, labelBtn: HTMLButtonElement, popBadge: HTMLElement, muteBtn: HTMLButtonElement, reloadBtn: HTMLButtonElement, closeOrOpenBtn: HTMLButtonElement, lastMuted: boolean | null, lastEnabled: boolean | null }>} */
+const tabDomMap = new Map();
 
 const btnLayout = document.getElementById("btn-layout");
 const btnLayoutMenu = document.getElementById("btn-layout-menu");
@@ -62,6 +67,10 @@ function makeSvg(paths, viewBox = "0 0 16 16", size = 12) {
 
 function updateLayoutIndicator(state) {
   const count = state.enabledCount || 0;
+  const sig = `${state.layout}:${count}`;
+  if (sig === lastLayoutSig) return;
+  lastLayoutSig = sig;
+
   layoutIcon.replaceChildren();
 
   if (state.layout === "main") {
@@ -71,7 +80,7 @@ function updateLayoutIndicator(state) {
     const r2 = document.createElementNS(SVG_NS, "rect");
     r2.setAttribute("x", "11"); r2.setAttribute("y", "2"); r2.setAttribute("width", "3"); r2.setAttribute("height", "5"); r2.setAttribute("rx", "0.8");
     const r3 = document.createElementNS(SVG_NS, "rect");
-    r3.setAttribute("x", "11"); r3.setAttribute("y", "9"); r3.setAttribute("width", "3"); r2.setAttribute("rx", "0.8"); r3.setAttribute("height", "5"); r3.setAttribute("rx", "0.8");
+    r3.setAttribute("x", "11"); r3.setAttribute("y", "9"); r3.setAttribute("width", "3"); r3.setAttribute("height", "5"); r3.setAttribute("rx", "0.8");
     layoutIcon.append(r1, r2, r3);
   } else if (state.layout === "columns") {
     layoutLabel.textContent = "Colunas";
@@ -96,6 +105,8 @@ function updateLayoutIndicator(state) {
 }
 
 function updateMaxIcon(maximized) {
+  if (maximized === lastMaximized) return;
+  lastMaximized = maximized;
   winMaxIcon.replaceChildren();
   if (maximized) {
     const p1 = document.createElementNS(SVG_NS, "rect");
@@ -110,6 +121,100 @@ function updateMaxIcon(maximized) {
   }
 }
 
+// Cria o nó DOM da aba apenas 1 vez; atualizações posteriores são 100% incrementais (Bug #11)
+function ensureTabDom(slotId) {
+  if (tabDomMap.has(slotId)) return tabDomMap.get(slotId);
+
+  const tab = document.createElement("div");
+  tab.className = "tab";
+  tab.dataset.slotId = String(slotId);
+
+  tab.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    window.pokeQuad.showSlotMenu(slotId);
+  });
+
+  const dot = document.createElement("span");
+  dot.className = "status-dot";
+
+  const labelBtn = document.createElement("button");
+  labelBtn.className = "tab-label";
+
+  labelBtn.addEventListener("click", () => {
+    const s = currentState?.slots.find((item) => item.id === slotId);
+    if (!s) return;
+    if (!s.enabled) {
+      window.pokeQuad.toggleSlot(slotId);
+      return;
+    }
+    if (s.popout || s.alertText) {
+      window.pokeQuad.focusOrAckSlot(slotId);
+      if (s.popout) return;
+    }
+    if (currentState.layout === "main") {
+      window.pokeQuad.setLayout("main", slotId);
+    } else if (currentState.layout === "focus" && currentState.focusedSlot === slotId) {
+      window.pokeQuad.setLayout("grid");
+    } else {
+      window.pokeQuad.setLayout("focus", slotId);
+    }
+  });
+
+  labelBtn.addEventListener("dblclick", (ev) => {
+    ev.stopPropagation();
+    startRename(slotId);
+  });
+
+  const popBadge = document.createElement("span");
+  popBadge.className = "popout-badge hidden";
+  popBadge.title = "Destacada em janela separada";
+  popBadge.appendChild(makeSvg(["M9 3h4v4", "M13 3 7.5 8.5", "M6 4H3.5v8.5H12V10"], "0 0 16 16", 10));
+
+  const actions = document.createElement("div");
+  actions.className = "tab-actions";
+
+  const muteBtn = document.createElement("button");
+  muteBtn.className = "tab-icon";
+  muteBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    window.pokeQuad.toggleMute(slotId);
+  });
+
+  const reloadBtn = document.createElement("button");
+  reloadBtn.className = "tab-icon tab-act-hide";
+  reloadBtn.title = "Recarregar conta";
+  reloadBtn.appendChild(makeSvg(["M13 8a5 5 0 1 1-1.3-3.4", "M13 3v2.5h-2.5"]));
+  reloadBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    window.pokeQuad.reloadSlot(slotId);
+  });
+
+  const closeOrOpenBtn = document.createElement("button");
+  closeOrOpenBtn.className = "tab-icon tab-act-hide";
+  closeOrOpenBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    window.pokeQuad.toggleSlot(slotId);
+  });
+
+  actions.append(muteBtn, reloadBtn, closeOrOpenBtn);
+  tab.append(dot, labelBtn, popBadge, actions);
+  slotsEl.appendChild(tab);
+
+  const refs = {
+    tab,
+    dot,
+    labelBtn,
+    popBadge,
+    muteBtn,
+    reloadBtn,
+    closeOrOpenBtn,
+    lastMuted: null,
+    lastEnabled: null
+  };
+  tabDomMap.set(slotId, refs);
+  return refs;
+}
+
 function render(state) {
   if (!state) return;
   currentState = state;
@@ -118,141 +223,82 @@ function render(state) {
   btnEco.classList.toggle("eco-active", Boolean(state.ecoMode));
   btnWatchers.classList.toggle("watchers-on", Boolean(state.watchersEnabled && state.activeWatchersCount > 0));
   watcherDot.classList.toggle("hidden", !(state.alertCount > 0));
-  ramVal.textContent = state.ramMb ? `${state.ramMb} MB` : "-- MB";
+
+  const nextRamText = state.ramMb ? `${state.ramMb} MB` : "-- MB";
+  if (ramVal.textContent !== nextRamText) ramVal.textContent = nextRamText;
   updateMaxIcon(Boolean(state.maximized));
 
   const activeSlot = state.slots.find((s) => s.id === state.activeSlotId) || state.slots[0];
   if (activeSlot) {
-    zoomVal.textContent = `${Math.round(activeSlot.zoom * 100)}%`;
+    const nextZoomText = `${Math.round(activeSlot.zoom * 100)}%`;
+    if (zoomVal.textContent !== nextZoomText) zoomVal.textContent = nextZoomText;
   }
 
-  if (editingSlotId !== null) return;
-
-  slotsEl.replaceChildren();
   for (const s of state.slots) {
-    const tab = document.createElement("div");
-    tab.className = "tab";
-    tab.dataset.slotId = String(s.id);
-    if (s.enabled && state.activeSlotId === s.id) tab.classList.add("is-active");
-    if (s.enabled && !s.popout && (state.layout === "focus" || state.layout === "main") && state.focusedSlot === s.id) {
-      tab.classList.add("is-focused");
-    }
-    if (s.alertText) tab.classList.add("has-alert");
-    if (!s.enabled) tab.classList.add("is-paused");
-    if (s.enabled && !s.effectiveMuted) tab.classList.add("sound-on");
+    const refs = ensureTabDom(s.id);
+    const { tab, dot, labelBtn, popBadge, muteBtn, reloadBtn, closeOrOpenBtn } = refs;
 
-    tab.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      window.pokeQuad.showSlotMenu(s.id);
-    });
+    tab.classList.toggle("is-active", Boolean(s.enabled && state.activeSlotId === s.id));
+    tab.classList.toggle(
+      "is-focused",
+      Boolean(s.enabled && !s.popout && (state.layout === "focus" || state.layout === "main") && state.focusedSlot === s.id)
+    );
+    tab.classList.toggle("has-alert", Boolean(s.alertText));
+    tab.classList.toggle("is-paused", !s.enabled);
+    tab.classList.toggle("sound-on", Boolean(s.enabled && !s.effectiveMuted));
 
-    const dot = document.createElement("span");
-    dot.className = `status-dot ${s.status}${s.alertText ? " alerting" : ""}`;
+    const dotCls = `status-dot ${s.status}${s.alertText ? " alerting" : ""}`;
+    if (dot.className !== dotCls) dot.className = dotCls;
 
-    const ramTag = s.enabled && s.ramMb ? ` · ${s.ramMb} MB` : "";
-    const alertTag = s.alertText ? ` · ALERTA: "${s.alertText}"` : "";
-
-    const labelBtn = document.createElement("button");
-    labelBtn.className = "tab-label";
-    labelBtn.textContent = s.name;
-    labelBtn.title = s.enabled
-      ? `${s.name}${ramTag}${alertTag} — Clique: Focar · Direito: Opções / Cofre Login / Popout`
-      : `${s.name} (Fechada) — Clique para abrir esta conta`;
-
-    labelBtn.addEventListener("click", () => {
-      if (!s.enabled) {
-        window.pokeQuad.toggleSlot(s.id);
-        return;
-      }
-      if (s.popout || s.alertText) {
-        window.pokeQuad.focusOrAckSlot(s.id);
-        if (s.popout) return;
-      }
-      if (state.layout === "main") {
-        window.pokeQuad.setLayout("main", s.id);
-      } else if (state.layout === "focus" && state.focusedSlot === s.id) {
-        window.pokeQuad.setLayout("grid");
-      } else {
-        window.pokeQuad.setLayout("focus", s.id);
-      }
-    });
-
-    labelBtn.addEventListener("dblclick", (ev) => {
-      ev.stopPropagation();
-      startRename(s.id);
-    });
-
-    tab.append(dot, labelBtn);
-
-    if (s.popout) {
-      const popBadge = document.createElement("span");
-      popBadge.className = "popout-badge";
-      popBadge.title = "Destacada em janela separada";
-      popBadge.appendChild(makeSvg(["M9 3h4v4", "M13 3 7.5 8.5", "M6 4H3.5v8.5H12V10"], "0 0 16 16", 10));
-      tab.appendChild(popBadge);
+    if (editingSlotId !== s.id) {
+      if (labelBtn.textContent !== s.name) labelBtn.textContent = s.name;
+      const ramTag = s.enabled && s.ramMb ? ` · ${s.ramMb} MB` : "";
+      const alertTag = s.alertText ? ` · ALERTA: "${s.alertText}"` : "";
+      const nextTitle = s.enabled
+        ? `${s.name}${ramTag}${alertTag} — Clique: Focar · Direito: Opções / Cofre / Popout`
+        : `${s.name} (Fechada) — Clique para abrir esta conta`;
+      if (labelBtn.title !== nextTitle) labelBtn.title = nextTitle;
     }
 
-    const actions = document.createElement("div");
-    actions.className = "tab-actions";
+    popBadge.classList.toggle("hidden", !s.popout);
+    muteBtn.classList.toggle("hidden", !s.enabled);
+    reloadBtn.classList.toggle("hidden", !s.enabled);
 
-    if (s.enabled) {
-      const muteBtn = document.createElement("button");
+    if (s.enabled && refs.lastMuted !== s.effectiveMuted) {
+      refs.lastMuted = s.effectiveMuted;
       muteBtn.className = `tab-icon ${s.effectiveMuted ? "tab-act-hide" : "sound-active"}`;
       muteBtn.title = s.effectiveMuted ? "Ativar áudio" : "Silenciar";
-      muteBtn.appendChild(
+      muteBtn.replaceChildren(
         s.effectiveMuted
           ? makeSvg(["M8.5 3.5 5 6.5H2.5v3H5l3.5 3V3.5z", "M11.5 6.5l3 3", "M14.5 6.5l-3 3"])
           : makeSvg(["M8.5 3.5 5 6.5H2.5v3H5l3.5 3V3.5z", "M11.3 5.7a3.2 3.2 0 0 1 0 4.6"])
       );
-      muteBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        window.pokeQuad.toggleMute(s.id);
-      });
-
-      const reloadBtn = document.createElement("button");
-      reloadBtn.className = "tab-icon tab-act-hide";
-      reloadBtn.title = "Recarregar conta";
-      reloadBtn.appendChild(makeSvg(["M13 8a5 5 0 1 1-1.3-3.4", "M13 3v2.5h-2.5"]));
-      reloadBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        window.pokeQuad.reloadSlot(s.id);
-      });
-
-      actions.append(muteBtn, reloadBtn);
     }
 
-    const closeOrOpenBtn = document.createElement("button");
-    closeOrOpenBtn.className = "tab-icon tab-act-hide";
-    closeOrOpenBtn.title = s.enabled ? "Fechar esta conta e liberar RAM" : "Abrir esta conta";
-    closeOrOpenBtn.appendChild(
-      s.enabled
-        ? makeSvg(["M4.5 4.5l7 7", "M11.5 4.5l-7 7"])
-        : makeSvg(["M8 3.5v9", "M3.5 8h9"])
-    );
-    closeOrOpenBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      window.pokeQuad.toggleSlot(s.id);
-    });
-
-    actions.appendChild(closeOrOpenBtn);
-    tab.appendChild(actions);
-    slotsEl.appendChild(tab);
+    if (refs.lastEnabled !== s.enabled) {
+      refs.lastEnabled = s.enabled;
+      closeOrOpenBtn.title = s.enabled ? "Fechar esta conta e liberar RAM" : "Abrir esta conta";
+      closeOrOpenBtn.replaceChildren(
+        s.enabled
+          ? makeSvg(["M4.5 4.5l7 7", "M11.5 4.5l-7 7"])
+          : makeSvg(["M8 3.5v9", "M3.5 8h9"])
+      );
+    }
   }
 }
 
 function startRename(slotId) {
   if (!currentState) return;
   const slot = currentState.slots.find((s) => s.id === slotId);
-  const tab = slotsEl.querySelector(`.tab[data-slot-id="${slotId}"]`);
-  const labelBtn = tab?.querySelector(".tab-label");
-  if (!slot || !labelBtn) return;
+  const refs = tabDomMap.get(slotId);
+  if (!slot || !refs || editingSlotId !== null) return;
 
   editingSlotId = slot.id;
   const input = document.createElement("input");
   input.className = "rename-input";
   input.value = slot.name;
   input.maxLength = 20;
-  labelBtn.replaceWith(input);
+  refs.labelBtn.replaceWith(input);
   input.focus();
   input.select();
 
@@ -260,6 +306,7 @@ function startRename(slotId) {
     if (editingSlotId !== slot.id) return;
     const val = input.value.trim();
     editingSlotId = null;
+    input.replaceWith(refs.labelBtn);
     if (save && val) {
       render(await window.pokeQuad.renameSlot(slot.id, val));
     } else {
@@ -314,7 +361,7 @@ btnEco.addEventListener("click", () => window.pokeQuad.toggleEco());
 btnRam.addEventListener("click", async () => {
   ramVal.textContent = "...";
   render(await window.pokeQuad.trimRam());
-  showToast("Cache e memória reciclados");
+  showToast("Memória reciclada (GC)");
 });
 btnReloadAll.addEventListener("click", () => window.pokeQuad.reloadAll());
 btnTray.addEventListener("click", () => window.pokeQuad.hideToTray());

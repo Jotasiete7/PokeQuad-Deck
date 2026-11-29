@@ -26,6 +26,7 @@ class WatcherEngine {
     this.present = new Map();
     this.lastHitAt = new Map();
     this.busySlots = new Set();
+    this.liveNotifications = new Set();
     this.timer = null;
   }
 
@@ -119,9 +120,16 @@ class WatcherEngine {
         icon: this.appIcon || undefined,
         silent: false
       });
+      // Mantém referência viva para o V8 GC não descartar o evento de clique (Bug #9)
+      this.liveNotifications.add(n);
+      const release = () => this.liveNotifications.delete(n);
       n.on("click", () => {
+        release();
         this.onAlert({ slotId, focusNow: true });
       });
+      n.on("close", release);
+      n.on("failed", release);
+      setTimeout(release, 60000).unref();
       n.show();
     }
 

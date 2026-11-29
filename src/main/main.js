@@ -15,13 +15,14 @@ const {
   clipboard,
   globalShortcut,
   powerMonitor,
-  nativeImage,
   powerSaveBlocker
 } = require("electron");
 const { ConfigStore, POKEIDLE_URL } = require("./config");
-const { createAppIcon } = require("./icon");
+const { createAppIcon, createTrayPair } = require("./icon");
 const { WatcherEngine } = require("./watchers");
 const { CredentialVault } = require("./vault");
+const { LivenessMonitor } = require("./liveness");
+const { EventLogger } = require("./events");
 
 // ============================================================================
 // 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
@@ -39,10 +40,10 @@ app.setPath("logs", path.join(DATA_DIR, "logs"));
 app.setPath("crashDumps", path.join(DATA_DIR, "crashes"));
 
 // ============================================================================
-// 2. OTIMIZAÇÕES AGRESSIVAS DE RAM / CHROMIUM / V8
+// 2. OTIMIZAÇÕES DE RAM / CHROMIUM / V8 (Heap seguro em 256 MB — Bug #1)
 // ============================================================================
-app.commandLine.appendSwitch("js-flags", "--max-old-space-size=160 --optimize-for-size --expose-gc");
-app.commandLine.appendSwitch("disk-cache-size", String(16 * 1024 * 1024));
+app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256 --optimize-for-size --expose-gc");
+app.commandLine.appendSwitch("disk-cache-size", String(24 * 1024 * 1024));
 app.commandLine.appendSwitch("media-cache-size", String(2 * 1024 * 1024));
 app.commandLine.appendSwitch("gpu-program-cache-size-kb", "2048");
 app.commandLine.appendSwitch("renderer-process-limit", "5");
@@ -77,9 +78,14 @@ if (!IS_SMOKE && !app.requestSingleInstanceLock()) {
 
 const TOPBAR_HEIGHT = 34;
 const GAP = 1;
+const GPU_CLEAN_LIMIT_MB = 1800;
+const GPU_CLEAN_GAP_MS = 2 * 60 * 60 * 1000; // Máx 1x a cada 2h
+const CRASH_WINDOW_MS = 10 * 60 * 1000;
+const CRASH_MAX_COUNT = 3;
 
 const configStore = new ConfigStore(DATA_DIR);
 const vault = new CredentialVault(DATA_DIR);
+const eventLog = new EventLogger(DATA_DIR);
 
 let cfg = null;
 let win = null;
@@ -88,6 +94,7 @@ let tray = null;
 let trayNormalImg = null;
 let trayAlertImg = null;
 let watcherEngine = null;
+let livenessMonitor = null;
 
 let isQuitting = false;
 let inTrayMode = false;
@@ -96,11 +103,13 @@ let bossMutedOverride = false;
 let activeSlotId = 1;
 let psBlockerId = null;
 let ramMb = 0;
+let gpuMb = 0;
+let lastGpuCleanAt = 0;
 let metricsTimer = null;
 let autoTrimTimer = null;
 let ramGuardTimer = null;
 
-/** @type {Map<number, { view: WebContentsView, status: string, startedAt: number, lastFocusAt: number, ramMb: number, retryTimer: NodeJS.Timeout | null }>} */
+/** @type {Map<number, { view: WebContentsView, status: string, startedAt: number, lastFocusAt: number, ramMb: number, crashes: number[], checkLoginAfterReload: boolean, retryTimer: NodeJS.Timeout | null }>} */
 const slotViews = new Map();
 
 /** @type {Map<number, BaseWindow>} */
@@ -109,13 +118,17 @@ const popoutWindows = new Map();
 /** @type {Map<number, string>} */
 const slotAlerts = new Map();
 
+const ALLOWED_NAV_HOSTS = /(^|\.)(pokeidle\.io|cloudflare\.com|challenges\.cloudflare\.com|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
 const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
+const SAFE_PERMISSIONS = new Set(["fullscreen", "clipboard-sanitized-write"]);
 const TRACKER_URLS = [
   "*://*.googletagmanager.com/*",
   "*://*.google-analytics.com/*",
   "*://*.doubleclick.net/*",
   "*://connect.facebook.net/*"
 ];
+
+const configuredPartitions = new Set();
 
 function cleanUserAgent(ua) {
   return ua
@@ -129,14 +142,44 @@ function sendToast(msg) {
   }
 }
 
+// Aplica bloqueio de permissões sensíveis (câmera/mic/geo/usb) na sessão (Bug #8)
+function hardenSession(ses, isGameSlot = true) {
+  ses.setSpellCheckerEnabled(false);
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(SAFE_PERMISSIONS.has(permission));
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => {
+    return SAFE_PERMISSIONS.has(permission);
+  });
+  if (isGameSlot) {
+    ses.webRequest.onBeforeRequest({ urls: TRACKER_URLS }, (_details, callback) => {
+      callback({ cancel: true });
+    });
+  }
+}
+
+// Controla se o Windows pode entrar em suspensão ou não (Bug #3)
+function syncSleepBlocker() {
+  const shouldPrevent = Boolean(cfg && cfg.preventSleep);
+  const currentlyActive = psBlockerId !== null && powerSaveBlocker.isStarted(psBlockerId);
+
+  if (shouldPrevent && !currentlyActive) {
+    psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+  } else if (!shouldPrevent && currentlyActive) {
+    powerSaveBlocker.stop(psBlockerId);
+    psBlockerId = null;
+  }
+}
+
 // ============================================================================
-// 3. MEDIÇÃO REAL DE RAM (Total + Individual por Aba) & AUTO-RAM GUARD
+// 3. MEDIÇÃO REAL DE RAM, AUTO-RAM GUARD & GPU CLEAN
 // ============================================================================
 function computeRamMb() {
   try {
     const metrics = app.getAppMetrics();
     const pidMap = new Map();
     let totalKb = 0;
+    let foundGpuMb = 0;
 
     for (const m of metrics) {
       if (m && m.memory) {
@@ -144,7 +187,9 @@ function computeRamMb() {
         const priv = m.memory.privateBytes || ws;
         const realKb = Math.min(ws, priv);
         totalKb += realKb;
-        pidMap.set(m.pid, Math.round(realKb / 1024));
+        const mb = Math.round(realKb / 1024);
+        pidMap.set(m.pid, mb);
+        if (m.type === "GPU") foundGpuMb = mb;
       }
     }
 
@@ -155,6 +200,7 @@ function computeRamMb() {
       }
     }
 
+    gpuMb = foundGpuMb;
     ramMb = Math.round(totalKb / 1024);
   } catch {
     ramMb = 0;
@@ -162,9 +208,46 @@ function computeRamMb() {
   return ramMb;
 }
 
-function runAutoRamGuard() {
-  if (!cfg || !cfg.autoReloadMb || cfg.autoReloadMb <= 0) return;
+function checkGpuClean() {
+  const now = Date.now();
+  if (gpuMb < GPU_CLEAN_LIMIT_MB) return;
+  if (lastGpuCleanAt && now - lastGpuCleanAt < GPU_CLEAN_GAP_MS) return;
+
+  const gpuMetric = app.getAppMetrics().find((m) => m.type === "GPU");
+  if (!gpuMetric || !gpuMetric.pid) return;
+
+  try {
+    process.kill(gpuMetric.pid);
+    lastGpuCleanAt = now;
+    eventLog.add("gpu", `Processo GPU reciclado automaticamente (${gpuMb} MB)`);
+  } catch {
+    // Ignora se já reiniciou
+  }
+}
+
+async function isLoginFormVisible(wc) {
+  if (!wc || wc.isDestroyed() || wc.isLoading()) return false;
+  try {
+    return await wc.executeJavaScriptInIsolatedWorld(1209, [
+      {
+        code: `(() => {
+          const el = document.querySelector('input[type="password"]');
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        })()`
+      }
+    ]);
+  } catch {
+    return false;
+  }
+}
+
+async function runAutoRamGuard() {
   computeRamMb();
+  checkGpuClean();
+
+  if (!cfg || !cfg.autoReloadMb || cfg.autoReloadMb <= 0) return;
   const now = Date.now();
   let sysIdleSec = 0;
   try {
@@ -177,22 +260,29 @@ function runAutoRamGuard() {
     if (!s.enabled) continue;
     const entry = slotViews.get(s.id);
     if (!entry || entry.status !== "online" || entry.view.webContents.isDestroyed()) continue;
-
-    // Respeita carência mínima de 8 minutos após abrir/recarregar
-    if (now - entry.startedAt < 8 * 60 * 1000) continue;
+    if (now - entry.startedAt < 10 * 60 * 1000) continue;
     if (entry.ramMb < cfg.autoReloadMb) continue;
 
-    // Só recicla se o PC estiver ocioso >= 3 min OU se não for a aba ativa há >= 4 min
     const isSlotIdle =
       sysIdleSec >= 180 || (s.id !== activeSlotId && now - entry.lastFocusAt >= 240 * 1000);
 
     if (isSlotIdle) {
+      // Não recarrega se já estiver na tela de login
+      if (await isLoginFormVisible(entry.view.webContents)) continue;
       entry.startedAt = now;
+      entry.checkLoginAfterReload = true;
       entry.view.webContents.reload();
+      eventLog.add("ram", `${s.name} reciclada pelo RAM Guard (${entry.ramMb} MB)`);
       sendToast(`RAM Guard: ${s.name} reciclada (${entry.ramMb} MB)`);
-      break; // Recicla apenas 1 conta por ciclo para zero engasgo de CPU
+      break;
     }
   }
+}
+
+function raiseSlotAlert(slotId, text) {
+  slotAlerts.set(slotId, text);
+  updateTrayIcon();
+  pushState();
 }
 
 function updateTrayIcon() {
@@ -284,10 +374,10 @@ function applyFrameRates() {
     if (!entry || entry.view.webContents.isDestroyed()) continue;
 
     let fps;
-    if (popoutWindows.has(s.id)) {
-      fps = cfg.ecoMode ? 15 : 30;
-    } else if (inTrayMode) {
+    if (inTrayMode) {
       fps = 1;
+    } else if (popoutWindows.has(s.id)) {
+      fps = cfg.ecoMode ? 15 : 30;
     } else if (cfg.layout === "focus" && cfg.focusedSlot !== s.id) {
       fps = 1;
     } else if (cfg.ecoMode) {
@@ -298,9 +388,7 @@ function applyFrameRates() {
 
     try {
       entry.view.webContents.setFrameRate(fps);
-    } catch {
-      // Ignora durante boot
-    }
+    } catch {}
   }
 }
 
@@ -310,18 +398,20 @@ function scheduleAutoTrim() {
     autoTrimTimer = null;
   }
   if (cfg.autoTrimMinutes > 0) {
+    // Ciclo automático só roda GC do V8 (sem apagar cache de disco — Bug #10)
     autoTrimTimer = setInterval(() => {
-      trimMemory().catch(() => {});
+      trimMemory({ clearDiskCache: false }).catch(() => {});
     }, cfg.autoTrimMinutes * 60 * 1000);
     autoTrimTimer.unref();
   }
 }
 
+// Boss Key alterado para Ctrl+Alt+B para não roubar Alt+B de outros apps (Bug #2)
 function syncBossShortcut() {
-  globalShortcut.unregister("Alt+B");
+  globalShortcut.unregister("CommandOrControl+Alt+B");
   if (cfg && cfg.bossKeyEnabled && !IS_SMOKE) {
     try {
-      globalShortcut.register("Alt+B", () => {
+      globalShortcut.register("CommandOrControl+Alt+B", () => {
         if (inTrayMode || !win || !win.isVisible()) {
           bossMutedOverride = false;
           showFromTray();
@@ -329,16 +419,10 @@ function syncBossShortcut() {
         } else {
           bossMutedOverride = true;
           syncAudioModes();
-          // Esconde também eventuais popouts
-          for (const pw of popoutWindows.values()) {
-            if (!pw.isDestroyed()) pw.hide();
-          }
           hideToTray();
         }
       });
-    } catch {
-      // Ignora se atalho já ocupado no OS
-    }
+    } catch {}
   }
 }
 
@@ -351,7 +435,7 @@ function toggleImmersiveF11() {
 }
 
 // ============================================================================
-// 4. MOTOR DE GEOMETRIA ADAPTATIVA (Desconta contas fechadas ou em Popout!)
+// 4. MOTOR DE GEOMETRIA ADAPTATIVA (1 a 4 Contas)
 // ============================================================================
 function layoutViews() {
   if (!win || win.isDestroyed()) return;
@@ -363,7 +447,6 @@ function layoutViews() {
     topbarView.setBounds({ x: 0, y: 0, width: contentW, height: barH });
   }
 
-  // Ajusta janelas Popout abertas
   for (const [slotId, pw] of popoutWindows.entries()) {
     const entry = slotViews.get(slotId);
     if (entry && !pw.isDestroyed()) {
@@ -513,7 +596,7 @@ function layoutViews() {
 }
 
 // ============================================================================
-// 5. POPOUT PARA 2º MONITOR (Move a MESMA WebContentsView — 0 MB extra!)
+// 5. POPOUT PARA 2º MONITOR (0 MB extra) & CRIAÇÃO SEGURA DE SLOTS
 // ============================================================================
 function togglePopoutSlot(slotId, appIcon) {
   const slot = cfg.slots.find((s) => s.id === slotId);
@@ -582,11 +665,10 @@ function createSlotView(slotCfg) {
 
   const partition = `persist:poke-slot-${slotCfg.id}`;
   const ses = session.fromPartition(partition, { cache: true });
-  ses.setSpellCheckerEnabled(false);
-
-  ses.webRequest.onBeforeRequest({ urls: TRACKER_URLS }, (_details, callback) => {
-    callback({ cancel: true });
-  });
+  if (!configuredPartitions.has(partition)) {
+    configuredPartitions.add(partition);
+    hardenSession(ses, true);
+  }
 
   const view = new WebContentsView({
     webPreferences: {
@@ -612,9 +694,30 @@ function createSlotView(slotCfg) {
     startedAt: now,
     lastFocusAt: now,
     ramMb: 0,
+    crashes: [],
+    checkLoginAfterReload: false,
     retryTimer: null
   };
   slotViews.set(slotCfg.id, entry);
+
+  // Guarda estrita de navegação (Bug #7): impede a aba de navegar para fora do jogo/OAuth
+  wc.on("will-navigate", (event, targetUrl) => {
+    try {
+      const parsed = new URL(targetUrl);
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        ALLOWED_NAV_HOSTS.test(parsed.hostname)
+      ) {
+        return; // Permitido
+      }
+      event.preventDefault();
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        shell.openExternal(targetUrl).catch(() => {});
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
 
   wc.setWindowOpenHandler(({ url }) => {
     try {
@@ -657,6 +760,7 @@ function createSlotView(slotCfg) {
 
   wc.on("did-start-loading", () => {
     entry.status = "loading";
+    if (livenessMonitor) livenessMonitor.resetSlot(slotCfg.id);
     pushState();
   });
 
@@ -667,6 +771,17 @@ function createSlotView(slotCfg) {
     syncAudioModes();
     applyFrameRates();
     pushState();
+
+    // Se veio de um auto-reload, confere 6s depois se caiu na tela de login/Cloudflare (Bug #4)
+    if (entry.checkLoginAfterReload) {
+      entry.checkLoginAfterReload = false;
+      setTimeout(async () => {
+        if (!wc.isDestroyed() && (await isLoginFormVisible(wc))) {
+          raiseSlotAlert(slotCfg.id, "Sessão pediu login após reconexão");
+          eventLog.add("alerta", `${slotCfg.name} pediu login após auto-reload`);
+        }
+      }, 6000).unref();
+    }
   });
 
   wc.on("did-fail-load", (_ev, errorCode, _desc, _url, isMainFrame) => {
@@ -682,13 +797,28 @@ function createSlotView(slotCfg) {
     }
   });
 
-  wc.on("render-process-gone", () => {
+  // Anti-Crash-Loop (Bug #1): pausa auto-reload se travar 3x em 10 minutos
+  wc.on("render-process-gone", (_ev, details) => {
     entry.status = "crashed";
+    const ts = Date.now();
+    entry.crashes = entry.crashes.filter((t) => ts - t < CRASH_WINDOW_MS);
+    entry.crashes.push(ts);
+    eventLog.add("queda", `${slotCfg.name} fechou inesperadamente (${details?.reason || "erro"})`);
     pushState();
+
+    if (entry.crashes.length >= CRASH_MAX_COUNT) {
+      raiseSlotAlert(slotCfg.id, "Travou repetidas vezes (auto-reload pausado)");
+      sendToast(`${slotCfg.name} travou 3x — auto-reload pausado`);
+      return;
+    }
+
     if (cfg.autoReconnect) {
       setTimeout(() => {
-        if (!wc.isDestroyed()) wc.reload();
-      }, 3000);
+        if (!wc.isDestroyed()) {
+          entry.checkLoginAfterReload = true;
+          wc.reload();
+        }
+      }, 3500).unref();
     }
   });
 
@@ -725,33 +855,51 @@ function createSlotView(slotCfg) {
   });
 
   win.contentView.addChildView(view);
+  if (livenessMonitor) livenessMonitor.attach(slotCfg.id, wc);
   syncAudioModes();
   wc.loadURL(cfg.url).catch(() => {});
 }
 
+// Separa remoção visual do encerramento do processo (Bug #5 — zero processo órfão em Popout!)
 function destroySlotView(slotId) {
+  const entry = slotViews.get(slotId);
   if (popoutWindows.has(slotId)) {
     const pw = popoutWindows.get(slotId);
     popoutWindows.delete(slotId);
-    if (!pw.isDestroyed()) pw.destroy();
+    if (entry) {
+      try { pw.contentView.removeChildView(entry.view); } catch {}
+    }
+    if (!pw.isDestroyed()) {
+      try { pw.destroy(); } catch {}
+    }
   }
-  const entry = slotViews.get(slotId);
+
   if (!entry) return;
   if (entry.retryTimer) clearTimeout(entry.retryTimer);
   if (watcherEngine) watcherEngine.forgetSlot(slotId);
+  if (livenessMonitor) livenessMonitor.detach(slotId);
   clearSlotAlert(slotId);
+
+  if (win && !win.isDestroyed()) {
+    try { win.contentView.removeChildView(entry.view); } catch {}
+  }
   try {
-    win.contentView.removeChildView(entry.view);
-    entry.view.webContents.close({ waitForBeforeUnload: false });
+    if (!entry.view.webContents.isDestroyed()) {
+      entry.view.webContents.close({ waitForBeforeUnload: false });
+    }
   } catch {}
+
   slotViews.delete(slotId);
 }
 
-async function trimMemory() {
+// Limpa RAM real via GC do V8; só apaga cache de disco se solicitado manualmente (Bug #10)
+async function trimMemory({ clearDiskCache = false } = {}) {
   const tasks = [];
   for (const s of cfg.slots) {
-    const ses = session.fromPartition(`persist:poke-slot-${s.id}`, { cache: true });
-    tasks.push(ses.clearCache().catch(() => {}));
+    if (clearDiskCache) {
+      const ses = session.fromPartition(`persist:poke-slot-${s.id}`, { cache: true });
+      tasks.push(ses.clearCache().catch(() => {}));
+    }
     const entry = slotViews.get(s.id);
     if (entry && !entry.view.webContents.isDestroyed()) {
       entry.view.webContents.clearHistory();
@@ -848,7 +996,7 @@ function setSlotZoom(slotId, zoomFactor) {
 }
 
 // ============================================================================
-// 6. MENUS MINIMALISTAS NATIVOS (Layouts, Perfis, Watchers, Cofre e Configs)
+// 6. MENUS MINIMALISTAS NATIVOS
 // ============================================================================
 function showLayoutMenu() {
   if (!win || win.isDestroyed()) return;
@@ -1018,7 +1166,7 @@ function showVaultGlobalMenu() {
             if (r.ok) filled++;
           }
         }
-        sendToast(filled > 0 ? `${filled} conta(s) preenchida(s)` : "Nenhuma tela de login pronta");
+        sendToast(filled > 0 ? `${filled} conta(s) preenchida(s)` : "Nenhuma tela de login aberta");
       }
     }
   );
@@ -1113,7 +1261,7 @@ function showWatchersMenu() {
           label: "Enviar alerta de teste no Discord",
           enabled: hasHook,
           click: async () => {
-            const ok = await watcherEngine.sendDiscord("✅ **PokeQuad Deck** conectado! Os alertas das suas contas chegarão aqui.");
+            const ok = await watcherEngine.sendDiscord("✅ **PokeQuad Deck** conectado! Os alertas chegarão aqui.");
             sendToast(ok ? "Teste enviado pro Discord!" : "Falha ao enviar pro Discord");
           }
         },
@@ -1134,47 +1282,102 @@ function showWatchersMenu() {
 
 function showSettingsMenu() {
   if (!win || win.isDestroyed()) return;
+  const recentEvents = eventLog.recent(10);
+  const historySubmenu =
+    recentEvents.length > 0
+      ? [
+          ...recentEvents.map((ev) => ({
+            label: `[${ev.time}] ${ev.message}`,
+            enabled: false
+          })),
+          { type: "separator" },
+          {
+            label: "Limpar histórico",
+            click: () => {
+              eventLog.clear();
+              sendToast("Histórico limpo");
+            }
+          }
+        ]
+      : [{ label: "Nenhum evento registrado ainda", enabled: false }];
+
   const menu = Menu.buildFromTemplate([
     {
-      label: "RAM Guard (Auto-reciclar aba pesada quando ociosa)",
+      label: `Histórico de Eventos (${eventLog.items.length})`,
+      submenu: historySubmenu
+    },
+    { type: "separator" },
+    {
+      label: "Impedir o PC de dormir (Farm Noturno)",
+      type: "checkbox",
+      checked: cfg.preventSleep,
+      click: () => {
+        cfg.preventSleep = !cfg.preventSleep;
+        syncSleepBlocker();
+        configStore.saveSoon();
+        sendToast(cfg.preventSleep ? "Suspensão do PC bloqueada" : "Suspensão normal do Windows liberada");
+      }
+    },
+    {
+      label: "Detector de Conexão/WebSocket Morta (Auto-reconectar)",
+      type: "checkbox",
+      checked: cfg.deadSocketGuard,
+      click: () => {
+        cfg.deadSocketGuard = !cfg.deadSocketGuard;
+        configStore.saveSoon();
+      }
+    },
+    {
+      label: "Recarregar ao voltar da Suspensão (Wake-up)",
+      type: "checkbox",
+      checked: cfg.wakeReload,
+      click: () => {
+        cfg.wakeReload = !cfg.wakeReload;
+        configStore.saveSoon();
+      }
+    },
+    {
+      label: "Auto-reconectar em queda de internet",
+      type: "checkbox",
+      checked: cfg.autoReconnect,
+      click: () => {
+        cfg.autoReconnect = !cfg.autoReconnect;
+        configStore.saveSoon();
+      }
+    },
+    { type: "separator" },
+    {
+      label: "RAM Guard (Auto-reload por teto de memória)",
       submenu: [
-        { label: "Acima de 260 MB por aba", type: "radio", checked: cfg.autoReloadMb === 260, click: () => { cfg.autoReloadMb = 260; configStore.saveSoon(); } },
-        { label: "Acima de 320 MB por aba (Recomendado)", type: "radio", checked: cfg.autoReloadMb === 320, click: () => { cfg.autoReloadMb = 320; configStore.saveSoon(); } },
-        { label: "Acima de 400 MB por aba", type: "radio", checked: cfg.autoReloadMb === 400, click: () => { cfg.autoReloadMb = 400; configStore.saveSoon(); } },
-        { label: "Desativado", type: "radio", checked: cfg.autoReloadMb === 0, click: () => { cfg.autoReloadMb = 0; configStore.saveSoon(); } }
+        { label: "Desativado (Mais seguro contra pedir login)", type: "radio", checked: cfg.autoReloadMb === 0, click: () => { cfg.autoReloadMb = 0; configStore.saveSoon(); } },
+        { label: "Acima de 350 MB por aba (quando ociosa)", type: "radio", checked: cfg.autoReloadMb === 350, click: () => { cfg.autoReloadMb = 350; configStore.saveSoon(); } },
+        { label: "Acima de 450 MB por aba (quando ociosa)", type: "radio", checked: cfg.autoReloadMb === 450, click: () => { cfg.autoReloadMb = 450; configStore.saveSoon(); } }
       ]
     },
     {
-      label: "Limpeza Automática de Cache",
+      label: "Coleta Automática de Lixo (GC V8)",
       submenu: [
         { label: "A cada 10 minutos", type: "radio", checked: cfg.autoTrimMinutes === 10, click: () => { cfg.autoTrimMinutes = 10; configStore.saveSoon(); scheduleAutoTrim(); } },
         { label: "A cada 15 minutos (Padrão)", type: "radio", checked: cfg.autoTrimMinutes === 15, click: () => { cfg.autoTrimMinutes = 15; configStore.saveSoon(); scheduleAutoTrim(); } },
         { label: "A cada 30 minutos", type: "radio", checked: cfg.autoTrimMinutes === 30, click: () => { cfg.autoTrimMinutes = 30; configStore.saveSoon(); scheduleAutoTrim(); } },
-        { label: "Desativada", type: "radio", checked: cfg.autoTrimMinutes === 0, click: () => { cfg.autoTrimMinutes = 0; configStore.saveSoon(); scheduleAutoTrim(); } }
+        { label: "Desativada", type: "radio", checked: cfg.autoTrimMinutes === 0, click: () => { cfg.autoTrimMinutes = 0; configStore.saveSoon(); scheduleAutoTrim(); } },
+        { type: "separator" },
+        {
+          label: "Limpar cache HTTP em disco agora",
+          click: async () => {
+            await trimMemory({ clearDiskCache: true });
+            sendToast("Cache em disco + RAM limpos");
+          }
+        }
       ]
     },
     { type: "separator" },
     {
       label: "Controle de Áudio",
       submenu: [
-        {
-          label: "Manual por conta",
-          type: "radio",
-          checked: cfg.audioMode === "manual",
-          click: () => { cfg.audioMode = "manual"; syncAudioModes(); configStore.saveSoon(); pushState(); }
-        },
-        {
-          label: "Som automático apenas na conta focada",
-          type: "radio",
-          checked: cfg.audioMode === "active-only",
-          click: () => { cfg.audioMode = "active-only"; syncAudioModes(); configStore.saveSoon(); pushState(); }
-        },
-        {
-          label: "Silenciar todas as contas",
-          type: "radio",
-          checked: cfg.audioMode === "mute-all",
-          click: () => { cfg.audioMode = "mute-all"; syncAudioModes(); configStore.saveSoon(); pushState(); }
-        }
+        { label: "Manual por conta", type: "radio", checked: cfg.audioMode === "manual", click: () => { cfg.audioMode = "manual"; syncAudioModes(); configStore.saveSoon(); pushState(); } },
+        { label: "Som automático apenas na conta focada", type: "radio", checked: cfg.audioMode === "active-only", click: () => { cfg.audioMode = "active-only"; syncAudioModes(); configStore.saveSoon(); pushState(); } },
+        { label: "Silenciar todas as contas", type: "radio", checked: cfg.audioMode === "mute-all", click: () => { cfg.audioMode = "mute-all"; syncAudioModes(); configStore.saveSoon(); pushState(); } }
       ]
     },
     {
@@ -1194,19 +1397,7 @@ function showSettingsMenu() {
     },
     { type: "separator" },
     {
-      label: "Recarregar contas ao voltar da Suspensão (Wake-up)",
-      type: "checkbox",
-      checked: cfg.wakeReload,
-      click: () => { cfg.wakeReload = !cfg.wakeReload; configStore.saveSoon(); }
-    },
-    {
-      label: "Auto-reconectar se cair internet",
-      type: "checkbox",
-      checked: cfg.autoReconnect,
-      click: () => { cfg.autoReconnect = !cfg.autoReconnect; configStore.saveSoon(); }
-    },
-    {
-      label: "Atalho Global Boss Key (Alt+B esconde e muta tudo)",
+      label: "Atalho Global Boss Key (Ctrl+Alt+B esconde e muta tudo)",
       type: "checkbox",
       checked: cfg.bossKeyEnabled,
       click: () => { cfg.bossKeyEnabled = !cfg.bossKeyEnabled; configStore.saveSoon(); syncBossShortcut(); }
@@ -1217,7 +1408,6 @@ function showSettingsMenu() {
       checked: cfg.closeToTray,
       click: () => { cfg.closeToTray = !cfg.closeToTray; configStore.saveSoon(); }
     },
-    { type: "separator" },
     {
       label: "Aplicar mesmo Zoom em todas as contas",
       submenu: [0.5, 0.65, 0.75, 0.85, 1.0].map((z) => ({
@@ -1352,7 +1542,11 @@ function showSlotContextMenu(slotId, appIcon) {
       label: "Recarregar página",
       enabled: Boolean(slot.enabled && entry),
       click: () => {
-        if (entry && !entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
+        if (entry && !entry.view.webContents.isDestroyed()) {
+          entry.crashes = [];
+          clearSlotAlert(slot.id);
+          entry.view.webContents.reload();
+        }
       }
     },
     {
@@ -1384,25 +1578,29 @@ function showFromTray() {
   pushState();
 }
 
+// Esconde também janelas de popout junto com a janela principal (Bug #16)
 function hideToTray() {
   if (!win || win.isDestroyed()) return;
   inTrayMode = true;
   win.hide();
   win.setSkipTaskbar(true);
+  for (const pw of popoutWindows.values()) {
+    if (!pw.isDestroyed()) pw.hide();
+  }
   applyFrameRates();
-  trimMemory().catch(() => {});
+  trimMemory({ clearDiskCache: false }).catch(() => {});
 }
 
-function setupTray(icon) {
-  trayNormalImg = typeof icon === "string"
-    ? nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
-    : icon.resize({ width: 16, height: 16 });
-  trayAlertImg = createAppIcon(32, true).resize({ width: 16, height: 16 });
+function setupTray() {
+  const pngPath = path.join(ROOT_DIR, "assets", "pokequad.png");
+  const pair = createTrayPair(pngPath);
+  trayNormalImg = pair.normal;
+  trayAlertImg = pair.alert;
 
   tray = new Tray(trayNormalImg);
   tray.setToolTip("PokeQuad Deck");
   const menu = Menu.buildFromTemplate([
-    { label: "Mostrar janela (ou Alt+B)", click: () => showFromTray() },
+    { label: "Mostrar janela (Ctrl+Alt+B)", click: () => showFromTray() },
     {
       label: "Grade Adaptativa",
       click: () => {
@@ -1411,8 +1609,8 @@ function setupTray(icon) {
       }
     },
     {
-      label: "Limpar cache de RAM",
-      click: () => trimMemory()
+      label: "Reciclar memória (GC)",
+      click: () => trimMemory({ clearDiskCache: false })
     },
     { type: "separator" },
     {
@@ -1446,8 +1644,8 @@ function registerIpc(appIcon) {
 
   ipcMain.handle("pq:layout-menu", () => showLayoutMenu());
   ipcMain.handle("pq:profiles-menu", () => showProfilesMenu());
-  ipcMain.handle("pq:watchers-menu", () => showWatchersMenu());
   ipcMain.handle("pq:vault-menu", () => showVaultGlobalMenu());
+  ipcMain.handle("pq:watchers-menu", () => showWatchersMenu());
   ipcMain.handle("pq:settings-menu", () => showSettingsMenu());
 
   ipcMain.handle("pq:save-profile", (_ev, { name }) => {
@@ -1501,22 +1699,32 @@ function registerIpc(appIcon) {
   ipcMain.handle("pq:reload-slot", (_ev, { slotId }) => {
     const entry = slotViews.get(slotId);
     if (entry && !entry.view.webContents.isDestroyed()) {
+      entry.crashes = [];
+      clearSlotAlert(slotId);
       entry.view.webContents.reload();
     }
     return buildState();
   });
 
   ipcMain.handle("pq:reload-all", () => {
-    for (const entry of slotViews.values()) {
-      if (!entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
+    for (const [id, entry] of slotViews.entries()) {
+      if (!entry.view.webContents.isDestroyed()) {
+        entry.crashes = [];
+        clearSlotAlert(id);
+        entry.view.webContents.reload();
+      }
     }
     return buildState();
   });
 
+  // Avisa quando sai do modo automático para modo manual (Bug #13)
   ipcMain.handle("pq:toggle-mute", (_ev, { slotId }) => {
     const slot = cfg.slots.find((s) => s.id === slotId);
     if (!slot) return buildState();
-    cfg.audioMode = "manual";
+    if (cfg.audioMode !== "manual") {
+      cfg.audioMode = "manual";
+      sendToast("Áudio alternado para modo manual");
+    }
     slot.muted = !slot.muted;
     syncAudioModes();
     configStore.saveSoon();
@@ -1556,7 +1764,7 @@ function registerIpc(appIcon) {
   });
 
   ipcMain.handle("pq:trim-ram", async () => {
-    await trimMemory();
+    await trimMemory({ clearDiskCache: false });
     return buildState();
   });
 
@@ -1594,15 +1802,43 @@ app.on("second-instance", () => {
 app.whenReady().then(() => {
   app.setAppUserModelId("com.pokequad.deck");
   Menu.setApplicationMenu(null);
+  hardenSession(session.defaultSession, false);
+
   cfg = configStore.load();
   vault.load();
+  eventLog.load();
   app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
 
-  psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+  syncSleepBlocker();
 
   const icoPath = path.join(ROOT_DIR, "assets", "pokequad.ico");
   const appIcon = fs.existsSync(icoPath) ? icoPath : createAppIcon(64);
   registerIpc(appIcon);
+
+  // Inicializa Detector de Conexão/WebSocket Morta (P1)
+  livenessMonitor = new LivenessMonitor({
+    onDeadSocket: async (slotId) => {
+      const slot = cfg.slots.find((s) => s.id === slotId);
+      const entry = slotViews.get(slotId);
+      if (!slot || !entry || entry.view.webContents.isDestroyed()) return;
+
+      // Se a tela de login estiver aberta, não fica recarregando
+      if (await isLoginFormVisible(entry.view.webContents)) return;
+
+      entry.status = "stale";
+      eventLog.add("rede", `${slot.name}: WebSocket do jogo caiu`);
+      pushState();
+
+      if (cfg.deadSocketGuard) {
+        entry.checkLoginAfterReload = true;
+        entry.view.webContents.reload();
+        sendToast(`Reconectando ${slot.name} (socket inativo)`);
+      } else {
+        raiseSlotAlert(slotId, "Conexão com servidor caiu");
+      }
+    }
+  });
+  livenessMonitor.start();
 
   win = new BaseWindow({
     width: cfg.window.width,
@@ -1646,11 +1882,10 @@ app.whenReady().then(() => {
 
   layoutViews();
   if (!IS_SMOKE) {
-    setupTray(appIcon);
+    setupTray();
     syncBossShortcut();
   }
 
-  // Inicializa Vigia Leve de Palavras na Tela (Fase 2)
   watcherEngine = new WatcherEngine({
     getConfig: () => cfg,
     saveConfig: () => configStore.saveSoon(),
@@ -1675,29 +1910,41 @@ app.whenReady().then(() => {
         return;
       }
       if (phrase) {
-        slotAlerts.set(slotId, phrase);
-        updateTrayIcon();
-        pushState();
+        const slotName = cfg.slots.find((s) => s.id === slotId)?.name || `Conta ${slotId}`;
+        eventLog.add("alerta", `${slotName}: "${phrase}"`);
+        raiseSlotAlert(slotId, phrase);
       }
     },
     appIcon
   });
   watcherEngine.start();
 
-  // Wake-up Guard (Fase 1): recarrega conexões congeladas após o PC voltar de suspensão
   powerMonitor.on("resume", () => {
     if (!cfg.wakeReload) return;
+    eventLog.add("sistema", "PC voltou de suspensão — reconectando abas");
     setTimeout(() => {
       let idx = 0;
       for (const entry of slotViews.values()) {
         if (!entry.view.webContents.isDestroyed()) {
-          setTimeout(() => {
-            if (!entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
+          setTimeout(async () => {
+            if (!entry.view.webContents.isDestroyed() && !(await isLoginFormVisible(entry.view.webContents))) {
+              entry.checkLoginAfterReload = true;
+              entry.view.webContents.reload();
+            }
           }, idx * 1500);
           idx++;
         }
       }
     }, 4500);
+  });
+
+  // Ressincroniza F11 caso o usuário saia da tela cheia pelo Windows (Bug #12)
+  win.on("leave-full-screen", () => {
+    if (immersiveF11) {
+      immersiveF11 = false;
+      layoutViews();
+      pushState();
+    }
   });
 
   win.on("resize", () => {
@@ -1733,6 +1980,7 @@ app.whenReady().then(() => {
       return;
     }
     configStore.flush();
+    eventLog.flush();
   });
 
   metricsTimer = setInterval(() => {
@@ -1744,7 +1992,7 @@ app.whenReady().then(() => {
   metricsTimer.unref();
 
   ramGuardTimer = setInterval(() => {
-    runAutoRamGuard();
+    runAutoRamGuard().catch(() => {});
   }, 30000);
   ramGuardTimer.unref();
 
@@ -1758,6 +2006,7 @@ app.whenReady().then(() => {
         ok: true,
         url: POKEIDLE_URL,
         ramMb,
+        gpuMb,
         processCount: app.getAppMetrics().length,
         watchersActive: st.activeWatchersCount,
         slots: st.slots.map((s) => ({ id: s.id, status: s.status, slotRamMb: s.ramMb }))
@@ -1772,6 +2021,7 @@ app.whenReady().then(() => {
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   if (watcherEngine) watcherEngine.stop();
+  if (livenessMonitor) livenessMonitor.stop();
 });
 
 app.on("before-quit", () => {
@@ -1784,4 +2034,5 @@ app.on("before-quit", () => {
     powerSaveBlocker.stop(psBlockerId);
   }
   configStore.flush();
+  eventLog.flush();
 });

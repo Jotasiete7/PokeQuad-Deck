@@ -210,7 +210,8 @@ body {
 }
 
 .status-dot.online { background: #10b981; }
-.status-dot.loading { background: #eab308; }
+.status-dot.loading,
+.status-dot.stale { background: #eab308; }
 .status-dot.offline,
 .status-dot.crashed { background: #ef4444; }
 .status-dot.paused { background: #3f3f46; }
