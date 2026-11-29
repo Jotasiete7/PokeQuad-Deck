@@ -8,17 +8,36 @@
 </head>
 <body>
   <header class="bar">
-    <!-- Left: App Mark + Layout Toggle + Clean Ghost Tabs -->
+    <!-- Left: Layout Switcher + Profiles + Clean Ghost Account Tabs -->
     <div class="left no-drag">
-      <button id="btn-grid" class="ghost-btn view-btn active" title="Grade 2×2 (Alt+0)">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="2" width="5" height="5" rx="1" />
-          <rect x="9" y="2" width="5" height="5" rx="1" />
-          <rect x="2" y="9" width="5" height="5" rx="1" />
-          <rect x="9" y="9" width="5" height="5" rx="1" />
+      <div class="split-pill">
+        <button id="btn-layout" class="ghost-btn view-btn active" title="Alternar Grade / Principal+Alts (Clique direito para mais layouts)">
+          <svg id="layout-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="2" width="5" height="5" rx="1" />
+            <rect x="9" y="2" width="5" height="5" rx="1" />
+            <rect x="2" y="9" width="5" height="5" rx="1" />
+            <rect x="9" y="9" width="5" height="5" rx="1" />
+          </svg>
+          <span id="layout-label">2×2</span>
+        </button>
+        <button id="btn-layout-menu" class="caret-btn" title="Escolher modo de tela e proporção">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+      </div>
+
+      <button id="btn-profiles" class="ghost-btn" title="Perfis salvos (1, 2, 3 ou 4 contas e layouts)">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2.5 5.5 8 2.5l5.5 3L8 8.5z" />
+          <path d="M2.5 8.8 8 11.8l5.5-3" />
+          <path d="M2.5 11.8 8 14.5l5.5-2.7" />
         </svg>
-        <span>2×2</span>
+        <span>Perfis</span>
+        <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>
       </button>
+
+      <div id="profile-save-box" class="profile-save-box hidden">
+        <input id="profile-name-input" class="rename-input profile-input" type="text" maxlength="28" placeholder="Nome do perfil..." />
+      </div>
 
       <span class="sep"></span>
 
@@ -28,9 +47,9 @@
     <!-- Center: Clean Draggable Space -->
     <div class="drag-spacer"></div>
 
-    <!-- Right: Minimalist Telemetry + Actions + Window Caption -->
+    <!-- Right: Minimalist Telemetry + Settings + Window Caption -->
     <div class="right no-drag">
-      <div class="zoom-group" title="Zoom da conta selecionada">
+      <div class="zoom-group" title="Zoom da conta ativa">
         <button id="zoom-out" class="micro-icon" aria-label="Diminuir zoom">
           <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 8h9"/></svg>
         </button>
@@ -45,7 +64,7 @@
         <span>Eco</span>
       </button>
 
-      <button id="btn-ram" class="ghost-btn meta-btn mono-dim" title="Clique para limpar cache de memória das 4 sessões">
+      <button id="btn-ram" class="ghost-btn meta-btn mono-dim" title="Clique para limpar cache e forçar coleta de lixo (GC) nas contas">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="4" width="10" height="8" rx="1.5" />
           <path d="M6 2v2M10 2v2M6 12v2M10 12v2" />
@@ -53,10 +72,17 @@
         <span id="ram-val">-- MB</span>
       </button>
 
-      <button id="btn-reload-all" class="icon-action" title="Recarregar todas as contas">
+      <button id="btn-reload-all" class="icon-action" title="Recarregar todas as contas abertas">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
           <path d="M13.5 2.5v2.8h-2.8" />
+        </svg>
+      </button>
+
+      <button id="btn-settings" class="icon-action" title="Configurações (Áudio, Grade 2/3 contas, Limpeza RAM, Comportamento)">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
         </svg>
       </button>
 
@@ -69,7 +95,6 @@
 
       <span class="sep"></span>
 
-      <!-- Minimalist Native-Feel Window Controls -->
       <div class="win-controls">
         <button id="win-min" class="win-btn" title="Minimizar" aria-label="Minimizar">
           <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6h8"/></svg>
@@ -77,7 +102,7 @@
         <button id="win-max" class="win-btn" title="Maximizar / Restaurar" aria-label="Maximizar">
           <svg id="win-max-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="2" width="8" height="8" rx="0.8"/></svg>
         </button>
-        <button id="win-close" class="win-btn win-close" title="Ocultar na bandeja (ou clique direito no ícone do relógio para sair)" aria-label="Fechar">
+        <button id="win-close" class="win-btn win-close" title="Fechar / Ocultar na bandeja" aria-label="Fechar">
           <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
         </button>
       </div>

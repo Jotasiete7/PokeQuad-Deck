@@ -16,6 +16,10 @@ body {
   border-bottom: 1px solid #18181b;
 }
 
+.hidden {
+  display: none !important;
+}
+
 .bar {
   display: flex;
   align-items: center;
@@ -31,7 +35,7 @@ body {
 .drag-spacer {
   flex: 1;
   height: 100%;
-  min-width: 24px;
+  min-width: 16px;
 }
 
 .left,
@@ -50,13 +54,45 @@ body {
   flex-shrink: 0;
 }
 
-/* Ghost Minimalist Buttons */
+.split-pill {
+  display: inline-flex;
+  align-items: center;
+  background: #141418;
+  border-radius: 5px;
+}
+
+.split-pill .view-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding: 0 6px 0 8px;
+}
+
+.caret-btn {
+  height: 24px;
+  width: 18px;
+  border: none;
+  border-top-right-radius: 5px;
+  border-bottom-right-radius: 5px;
+  background: transparent;
+  color: #71717a;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+
+.caret-btn:hover {
+  background: #1f1f25;
+  color: #f4f4f5;
+}
+
 .ghost-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -76,8 +112,17 @@ body {
 }
 
 .view-btn.active {
-  background: #18181b;
   color: #f4f4f5;
+}
+
+.profile-save-box {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+}
+
+.profile-input {
+  width: 120px !important;
 }
 
 /* Clean Minimalist Account Tabs */
@@ -91,7 +136,7 @@ body {
   border-radius: 5px;
   background: transparent;
   color: #71717a;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.15s ease;
 }
 
 .tab:hover {
@@ -116,10 +161,13 @@ body {
 }
 
 .tab.is-paused {
-  opacity: 0.42;
+  opacity: 0.4;
 }
 
-/* Micro Status Dot (5px) */
+.tab.is-paused:hover {
+  opacity: 0.85;
+}
+
 .status-dot {
   width: 5px;
   height: 5px;
@@ -144,7 +192,7 @@ body {
   font-weight: 500;
   letter-spacing: -0.01em;
   cursor: pointer;
-  max-width: 96px;
+  max-width: 92px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -153,18 +201,17 @@ body {
 
 .rename-input {
   width: 80px;
-  height: 18px;
+  height: 19px;
   background: #09090b;
   border: 1px solid #3f3f46;
   border-radius: 3px;
   color: #f4f4f5;
   font-family: inherit;
   font-size: 11.5px;
-  padding: 0 4px;
+  padding: 0 5px;
   outline: none;
 }
 
-/* Hover-only micro controls inside tab (keeps resting bar ultra-clean) */
 .tab-actions {
   display: inline-flex;
   align-items: center;
@@ -209,7 +256,6 @@ body {
   color: #e4e4e7;
 }
 
-/* Right Telemetry & Controls */
 .zoom-group {
   display: inline-flex;
   align-items: center;
@@ -297,7 +343,6 @@ body {
   color: #f4f4f5;
 }
 
-/* Native-style Frameless Caption Buttons */
 .win-controls {
   display: inline-flex;
   align-items: stretch;
