@@ -1,0 +1,6 @@
+# Dependências
+node_modules/
+
+# Dados locais, sessões, cookies e logins das 4 contas (NUNCA subir pro Git)
+dados/
+*.log

@@ -1,0 +1,207 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+body {
+  height: 40px;
+  overflow: hidden;
+  background: #11141f;
+  color: #e2e8f0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  border-bottom: 1px solid #1e2436;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 39px;
+  padding: 0 8px;
+  gap: 8px;
+}
+
+.left,
+.right,
+.slots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid #262e45;
+  background: #181d2c;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: #22293e;
+  color: #f8fafc;
+}
+
+.btn-grid.active {
+  background: #4f46e5;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+.btn-eco.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+  color: #34d399;
+}
+
+.btn-ram strong {
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-tray {
+  border-color: #334155;
+}
+
+.slot-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  gap: 4px;
+  border-radius: 6px;
+  border: 1px solid #252c40;
+  background: #161a28;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.slot-pill.active-slot {
+  border-color: var(--slot-color, #8b5cf6);
+  background: #1c2235;
+}
+
+.slot-pill.focused-layout {
+  box-shadow: 0 0 0 1px var(--slot-color, #8b5cf6);
+}
+
+.slot-pill.paused {
+  opacity: 0.55;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+  flex-shrink: 0;
+}
+
+.dot.online { background: #10b981; }
+.dot.loading { background: #f59e0b; }
+.dot.offline,
+.dot.crashed { background: #ef4444; }
+.dot.paused { background: #475569; }
+
+.slot-name {
+  border: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  max-width: 95px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-name:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.rename-input {
+  width: 82px;
+  height: 20px;
+  background: #0d1018;
+  border: 1px solid #6366f1;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 11.5px;
+  padding: 0 4px;
+  outline: none;
+}
+
+.mini-btn {
+  width: 21px;
+  height: 21px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+
+.mini-btn.unmuted {
+  color: #38bdf8;
+}
+
+.mini-btn.power-on {
+  color: #34d399;
+}
+
+.zoom-box {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border: 1px solid #262e45;
+  border-radius: 6px;
+  background: #181d2c;
+  padding: 0 2px;
+}
+
+.zoom-box span {
+  min-width: 36px;
+  text-align: center;
+  font-size: 11px;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.icon-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}

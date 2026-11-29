@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <title>PokeQuad Topbar</title>
+  <link rel="stylesheet" href="topbar.css" />
+</head>
+<body>
+  <header class="bar">
+    <div class="left">
+      <button id="btn-grid" class="btn btn-grid active" title="Grade 2x2 (Alt+0)">
+        <span class="grid-icon">⊞</span> 2×2
+      </button>
+      <div id="slots" class="slots"></div>
+    </div>
+
+    <div class="right">
+      <div class="zoom-box" title="Zoom da conta selecionada">
+        <button id="zoom-out" class="icon-btn">−</button>
+        <span id="zoom-val">85%</span>
+        <button id="zoom-in" class="icon-btn">+</button>
+      </div>
+
+      <button id="btn-eco" class="btn btn-eco" title="Modo Eco: reduz FPS da placa de vídeo mantendo o jogo 100% ativo">
+        Eco
+      </button>
+
+      <button id="btn-ram" class="btn btn-ram" title="Clique para limpar cache de RAM das 4 sessões">
+        RAM: <strong id="ram-val">-- MB</strong>
+      </button>
+
+      <button id="btn-reload-all" class="btn" title="Recarregar todas as contas ativas">
+        ↻ Todas
+      </button>
+
+      <button id="btn-tray" class="btn btn-tray" title="Ocultar na bandeja do relógio (1 FPS ultra-econômico)">
+        Bandeja
+      </button>
+    </div>
+  </header>
+  <script src="topbar.js"></script>
+</body>
+</html>
