@@ -21,7 +21,10 @@ const { createAppIcon } = require("./icon");
 // 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
 // ============================================================================
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
-const DATA_DIR = path.join(ROOT_DIR, "dados");
+const IS_SMOKE = process.argv.includes("--smoke-test");
+const DATA_DIR = IS_SMOKE
+  ? path.join(ROOT_DIR, "dados-smoke")
+  : path.join(ROOT_DIR, "dados");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 app.setPath("userData", DATA_DIR);
@@ -32,10 +35,14 @@ app.setPath("crashDumps", path.join(DATA_DIR, "crashes"));
 // ============================================================================
 // 2. OTIMIZAÇÕES AGRESSIVAS DE RAM / CHROMIUM / V8
 // ============================================================================
-app.commandLine.appendSwitch("js-flags", "--max-old-space-size=192 --optimize-for-size");
-app.commandLine.appendSwitch("disk-cache-size", String(20 * 1024 * 1024));
-app.commandLine.appendSwitch("media-cache-size", String(4 * 1024 * 1024));
+app.commandLine.appendSwitch("js-flags", "--max-old-space-size=160 --optimize-for-size --expose-gc");
+app.commandLine.appendSwitch("disk-cache-size", String(16 * 1024 * 1024));
+app.commandLine.appendSwitch("media-cache-size", String(2 * 1024 * 1024));
+app.commandLine.appendSwitch("gpu-program-cache-size-kb", "2048");
 app.commandLine.appendSwitch("renderer-process-limit", "5");
+// CRUCIAL: Desativa criação de processos extras de ~100MB para iframes (ex: Turnstile/embeds)
+// As 4 contas continuam 100% isoladas em suas próprias partições persist:poke-slot-1..4
+app.commandLine.appendSwitch("disable-site-isolation-trials");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
@@ -43,6 +50,8 @@ app.commandLine.appendSwitch("force-dark-mode");
 app.commandLine.appendSwitch(
   "disable-features",
   [
+    "IsolateOrigins",
+    "site-per-process",
     "SpareRendererForSitePerProcess",
     "BackForwardCache",
     "Translate",
@@ -56,8 +65,6 @@ app.commandLine.appendSwitch(
     "WebGPUService"
   ].join(",")
 );
-
-const IS_SMOKE = process.argv.includes("--smoke-test");
 
 if (!IS_SMOKE && !app.requestSingleInstanceLock()) {
   app.quit();
@@ -84,6 +91,12 @@ let autoTrimTimer = null;
 const slotViews = new Map();
 
 const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
+const TRACKER_URLS = [
+  "*://*.googletagmanager.com/*",
+  "*://*.google-analytics.com/*",
+  "*://*.doubleclick.net/*",
+  "*://connect.facebook.net/*"
+];
 
 function cleanUserAgent(ua) {
   return ua
@@ -97,7 +110,11 @@ function computeRamMb() {
     let totalKb = 0;
     for (const m of metrics) {
       if (m && m.memory) {
-        totalKb += m.memory.privateBytes || m.memory.workingSetSize || 0;
+        // workingSetSize inclui DLLs compartilhadas do Windows (~45MB por processo);
+        // descontar a fatia compartilhada aproxima do "Conjunto de trabalho privado" do Gerenciador de Tarefas
+        const ws = m.memory.workingSetSize || 0;
+        const priv = m.memory.privateBytes || ws;
+        totalKb += Math.min(ws, priv);
       }
     }
     ramMb = Math.round(totalKb / 1024);
@@ -215,6 +232,11 @@ function createSlotView(slotCfg) {
   const partition = `persist:poke-slot-${slotCfg.id}`;
   const ses = session.fromPartition(partition, { cache: true });
   ses.setSpellCheckerEnabled(false);
+
+  // Bloqueia apenas trackers de anúncio/analytics (Google Tag/Meta Pixel) para poupar RAM nas 4 abas
+  ses.webRequest.onBeforeRequest({ urls: TRACKER_URLS }, (_details, callback) => {
+    callback({ cancel: true });
+  });
 
   const view = new WebContentsView({
     webPreferences: {
@@ -345,7 +367,15 @@ async function trimMemory() {
     const entry = slotViews.get(s.id);
     if (entry && !entry.view.webContents.isDestroyed()) {
       entry.view.webContents.clearHistory();
+      tasks.push(
+        entry.view.webContents
+          .executeJavaScript("if (typeof gc === 'function') gc();", true)
+          .catch(() => {})
+      );
     }
+  }
+  if (global.gc) {
+    try { global.gc(); } catch {}
   }
   await Promise.all(tasks);
   computeRamMb();
