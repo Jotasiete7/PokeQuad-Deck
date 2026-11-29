@@ -394,7 +394,10 @@ function hideToTray() {
 }
 
 function setupTray(icon) {
-  tray = new Tray(icon.resize({ width: 16, height: 16 }));
+  const trayImg = typeof icon === "string"
+    ? require("electron").nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
+    : icon.resize({ width: 16, height: 16 });
+  tray = new Tray(trayImg);
   tray.setToolTip("PokeQuad Deck — 4 Contas Ativas");
   const menu = Menu.buildFromTemplate([
     { label: "Abrir PokeQuad Deck", click: () => showFromTray() },
@@ -527,6 +530,7 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(() => {
+  app.setAppUserModelId("com.pokequad.deck");
   Menu.setApplicationMenu(null);
   cfg = configStore.load();
   app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
@@ -534,7 +538,8 @@ app.whenReady().then(() => {
   // Impede que o Windows suspenda os loops JS das 4 contas quando em segundo plano
   psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
 
-  const appIcon = createAppIcon(64);
+  const icoPath = path.join(ROOT_DIR, "assets", "pokequad.ico");
+  const appIcon = fs.existsSync(icoPath) ? icoPath : createAppIcon(64);
   registerIpc();
 
   win = new BaseWindow({
