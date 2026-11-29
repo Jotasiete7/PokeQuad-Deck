@@ -11,9 +11,18 @@ contextBridge.exposeInMainWorld("pokeQuad", {
   toggleMute: (slotId) => ipcRenderer.invoke("pq:toggle-mute", { slotId }),
   adjustZoom: (slotId, delta) => ipcRenderer.invoke("pq:adjust-zoom", { slotId, delta }),
   renameSlot: (slotId, name) => ipcRenderer.invoke("pq:rename-slot", { slotId, name }),
+  showSlotMenu: (slotId) => ipcRenderer.invoke("pq:slot-menu", { slotId }),
   toggleEco: () => ipcRenderer.invoke("pq:toggle-eco"),
   trimRam: () => ipcRenderer.invoke("pq:trim-ram"),
   hideToTray: () => ipcRenderer.invoke("pq:hide-to-tray"),
+  winMinimize: () => ipcRenderer.invoke("pq:win-minimize"),
+  winMaximize: () => ipcRenderer.invoke("pq:win-maximize"),
+  winClose: () => ipcRenderer.invoke("pq:win-close"),
+  onStartRename: (cb) => {
+    const handler = (_ev, slotId) => cb(slotId);
+    ipcRenderer.on("pq:start-rename", handler);
+    return () => ipcRenderer.removeListener("pq:start-rename", handler);
+  },
   onState: (cb) => {
     const handler = (_ev, state) => cb(state);
     ipcRenderer.on("pq:state", handler);

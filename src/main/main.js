@@ -11,6 +11,7 @@ const {
   ipcMain,
   session,
   shell,
+  nativeImage,
   powerSaveBlocker
 } = require("electron");
 const { ConfigStore, POKEIDLE_URL } = require("./config");
@@ -29,19 +30,16 @@ app.setPath("logs", path.join(DATA_DIR, "logs"));
 app.setPath("crashDumps", path.join(DATA_DIR, "crashes"));
 
 // ============================================================================
-// 2. OTIMIZAÇÕES AGRESSIVAS DE RAM / CHROMIUM / V8 (Aplicadas antes do boot)
+// 2. OTIMIZAÇÕES AGRESSIVAS DE RAM / CHROMIUM / V8
 // ============================================================================
-// Teto de 192 MB no heap V8 por aba para forçar GC cedo e impedir vazamentos
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=192 --optimize-for-size");
-// Limita caches em disco/mídia para não inflar buffers em memória
 app.commandLine.appendSwitch("disk-cache-size", String(20 * 1024 * 1024));
 app.commandLine.appendSwitch("media-cache-size", String(4 * 1024 * 1024));
 app.commandLine.appendSwitch("renderer-process-limit", "5");
-// Impede que o Windows/Chromium congele timers do jogo idle em background
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
-// Desativa subsistemas pesados desnecessários (SpareRenderer economiza ~80 MB sozinho)
+app.commandLine.appendSwitch("force-dark-mode");
 app.commandLine.appendSwitch(
   "disable-features",
   [
@@ -66,8 +64,8 @@ if (!IS_SMOKE && !app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-const TOPBAR_HEIGHT = 40;
-const GAP = 2;
+const TOPBAR_HEIGHT = 34;
+const GAP = 1;
 
 const configStore = new ConfigStore(DATA_DIR);
 let cfg = null;
@@ -85,7 +83,6 @@ let autoTrimTimer = null;
 /** @type {Map<number, { view: WebContentsView, status: string, retryTimer: NodeJS.Timeout | null }>} */
 const slotViews = new Map();
 
-// Hosts permitidos para abrir popup de login OAuth dentro da própria partição da conta
 const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
 
 function cleanUserAgent(ua) {
@@ -116,6 +113,7 @@ function buildState() {
     focusedSlot: cfg.focusedSlot,
     activeSlotId,
     ecoMode: cfg.ecoMode,
+    maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
     ramMb,
     slots: cfg.slots.map((s) => {
       const runtime = slotViews.get(s.id);
@@ -140,19 +138,19 @@ function applyFrameRates() {
 
     let fps;
     if (inTrayMode) {
-      fps = 1; // Minimizado na bandeja: apenas 1 FPS, timers JS seguem 100% ativos
+      fps = 1;
     } else if (cfg.layout === "focus" && cfg.focusedSlot !== s.id) {
-      fps = 1; // Oculto atrás da aba focada
+      fps = 1;
     } else if (cfg.ecoMode) {
-      fps = activeSlotId === s.id ? 12 : 4; // Modo Eco: fluido no foco, econômico nos demais
+      fps = activeSlotId === s.id ? 12 : 4;
     } else {
-      fps = activeSlotId === s.id ? 30 : 12; // Modo Normal
+      fps = activeSlotId === s.id ? 30 : 12;
     }
 
     try {
       entry.view.webContents.setFrameRate(fps);
     } catch {
-      // Ignora se webContents ainda estiver inicializando
+      // Ignora durante boot inicial
     }
   }
 }
@@ -178,23 +176,19 @@ function layoutViews() {
       const entry = slotViews.get(s.id);
       if (!entry) continue;
       if (s.id === targetId) {
-        // Re-adiciona no topo do Z-order ocupando toda a área útil
         win.contentView.addChildView(entry.view);
         entry.view.setBounds({ x: 0, y: areaY, width: contentW, height: areaH });
         entry.view.setVisible(true);
       } else {
-        // Mantém vivo em tamanho mínimo no fundo para não congelar requestAnimationFrame
         entry.view.setBounds({ x: 0, y: areaY, width: 320, height: 240 });
         entry.view.setVisible(false);
       }
     }
-    // Garante topbar sempre acima
     if (topbarView) win.contentView.addChildView(topbarView);
     applyFrameRates();
     return;
   }
 
-  // Layout Grade 2x2 (4 quadrantes simétricos)
   const halfW = Math.floor((contentW - GAP) / 2);
   const halfH = Math.floor((areaH - GAP) / 2);
   const rects = [
@@ -220,8 +214,6 @@ function createSlotView(slotCfg) {
 
   const partition = `persist:poke-slot-${slotCfg.id}`;
   const ses = session.fromPartition(partition, { cache: true });
-
-  // Desativa pré-carregamentos e verificações ortográficas para economizar RAM por partição
   ses.setSpellCheckerEnabled(false);
 
   const view = new WebContentsView({
@@ -237,7 +229,7 @@ function createSlotView(slotCfg) {
     }
   });
 
-  view.setBackgroundColor("#0d0f17");
+  view.setBackgroundColor("#09090b");
   const wc = view.webContents;
   wc.setUserAgent(cleanUserAgent(wc.getUserAgent()));
   wc.setAudioMuted(slotCfg.muted);
@@ -245,7 +237,6 @@ function createSlotView(slotCfg) {
   const entry = { view, status: "loading", retryTimer: null };
   slotViews.set(slotCfg.id, entry);
 
-  // Gerencia popups de login (Google/Discord OAuth) dentro da mesma partição da conta
   wc.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
@@ -256,6 +247,7 @@ function createSlotView(slotCfg) {
             width: 500,
             height: 660,
             autoHideMenuBar: true,
+            backgroundColor: "#09090b",
             title: `${slotCfg.name} — Login`,
             webPreferences: {
               partition,
@@ -270,7 +262,7 @@ function createSlotView(slotCfg) {
         shell.openExternal(url).catch(() => {});
       }
     } catch {
-      // Ignora URL inválida
+      // URL inválida
     }
     return { action: "deny" };
   });
@@ -297,10 +289,9 @@ function createSlotView(slotCfg) {
   });
 
   wc.on("did-fail-load", (_ev, errorCode, _desc, _url, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3) return; // -3 = ERR_ABORTED normal
+    if (!isMainFrame || errorCode === -3) return;
     entry.status = "offline";
     pushState();
-    // Auto-reconexão em 10s se a internet oscilar
     if (!entry.retryTimer) {
       entry.retryTimer = setTimeout(() => {
         entry.retryTimer = null;
@@ -318,7 +309,6 @@ function createSlotView(slotCfg) {
     }, 3000);
   });
 
-  // Atalhos rápidos mesmo quando o foco do teclado está dentro do jogo
   wc.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || !input.alt) return;
     if (input.key === "0") {
@@ -374,6 +364,96 @@ function setLayout(layout, slotId) {
   pushState();
 }
 
+function toggleSlotEnabled(slotId) {
+  const slot = cfg.slots.find((s) => s.id === slotId);
+  if (!slot) return;
+  slot.enabled = !slot.enabled;
+  if (slot.enabled) {
+    createSlotView(slot);
+  } else {
+    destroySlotView(slot.id);
+  }
+  configStore.saveSoon();
+  layoutViews();
+  setTimeout(() => {
+    computeRamMb();
+    pushState();
+  }, 500);
+}
+
+function setSlotZoom(slotId, zoomFactor) {
+  const slot = cfg.slots.find((s) => s.id === slotId);
+  if (!slot) return;
+  slot.zoom = Math.round(Math.min(1.5, Math.max(0.5, zoomFactor)) * 100) / 100;
+  const entry = slotViews.get(slotId);
+  if (entry && !entry.view.webContents.isDestroyed()) {
+    entry.view.webContents.setZoomFactor(slot.zoom);
+  }
+  configStore.saveSoon();
+  pushState();
+}
+
+function showSlotContextMenu(slotId) {
+  const slot = cfg.slots.find((s) => s.id === slotId);
+  if (!slot || !win || win.isDestroyed()) return;
+
+  const isFocused = cfg.layout === "focus" && cfg.focusedSlot === slot.id;
+  const entry = slotViews.get(slot.id);
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: isFocused ? "Voltar para Grade 2×2 (Alt+0)" : `Expandir ${slot.name} (Alt+${slot.id})`,
+      enabled: slot.enabled,
+      click: () => setLayout(isFocused ? "grid" : "focus", slot.id)
+    },
+    {
+      label: "Renomear conta...",
+      click: () => {
+        if (topbarView && !topbarView.webContents.isDestroyed()) {
+          topbarView.webContents.send("pq:start-rename", slot.id);
+        }
+      }
+    },
+    { type: "separator" },
+    {
+      label: slot.muted ? "Ativar áudio desta conta" : "Silenciar áudio desta conta",
+      enabled: slot.enabled,
+      click: () => {
+        slot.muted = !slot.muted;
+        if (entry && !entry.view.webContents.isDestroyed()) {
+          entry.view.webContents.setAudioMuted(slot.muted);
+        }
+        configStore.saveSoon();
+        pushState();
+      }
+    },
+    {
+      label: `Zoom (${Math.round(slot.zoom * 100)}%)`,
+      enabled: slot.enabled,
+      submenu: [0.65, 0.75, 0.85, 1.0, 1.15].map((z) => ({
+        label: `${Math.round(z * 100)}%`,
+        type: "radio",
+        checked: Math.abs(slot.zoom - z) < 0.03,
+        click: () => setSlotZoom(slot.id, z)
+      }))
+    },
+    {
+      label: "Recarregar página",
+      enabled: Boolean(slot.enabled && entry),
+      click: () => {
+        if (entry && !entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
+      }
+    },
+    { type: "separator" },
+    {
+      label: slot.enabled ? "Pausar conta (Liberar RAM)" : "Iniciar conta",
+      click: () => toggleSlotEnabled(slot.id)
+    }
+  ]);
+
+  menu.popup({ window: win });
+}
+
 function showFromTray() {
   if (!win || win.isDestroyed()) return;
   inTrayMode = false;
@@ -395,26 +475,26 @@ function hideToTray() {
 
 function setupTray(icon) {
   const trayImg = typeof icon === "string"
-    ? require("electron").nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
+    ? nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
     : icon.resize({ width: 16, height: 16 });
   tray = new Tray(trayImg);
-  tray.setToolTip("PokeQuad Deck — 4 Contas Ativas");
+  tray.setToolTip("PokeQuad Deck");
   const menu = Menu.buildFromTemplate([
-    { label: "Abrir PokeQuad Deck", click: () => showFromTray() },
+    { label: "Mostrar janela", click: () => showFromTray() },
     {
-      label: "Grade 2x2",
+      label: "Grade 2×2",
       click: () => {
         showFromTray();
         setLayout("grid");
       }
     },
     {
-      label: "Limpar Cache de RAM Agora",
+      label: "Limpar cache de RAM",
       click: () => trimMemory()
     },
     { type: "separator" },
     {
-      label: "Encerrar Tudo",
+      label: "Sair completamente",
       click: () => {
         isQuitting = true;
         app.quit();
@@ -437,21 +517,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("pq:toggle-slot", (_ev, { slotId }) => {
-    const slot = cfg.slots.find((s) => s.id === slotId);
-    if (!slot) return buildState();
-    slot.enabled = !slot.enabled;
-    if (slot.enabled) {
-      createSlotView(slot);
-    } else {
-      // Destrói o processo renderer da conta pausada, liberando 100% da RAM dela
-      destroySlotView(slot.id);
-    }
-    configStore.saveSoon();
-    layoutViews();
-    setTimeout(() => {
-      computeRamMb();
-      pushState();
-    }, 600);
+    toggleSlotEnabled(slotId);
     return buildState();
   });
 
@@ -485,14 +551,7 @@ function registerIpc() {
 
   ipcMain.handle("pq:adjust-zoom", (_ev, { slotId, delta }) => {
     const slot = cfg.slots.find((s) => s.id === slotId);
-    if (!slot) return buildState();
-    slot.zoom = Math.round(Math.min(1.5, Math.max(0.5, slot.zoom + delta)) * 100) / 100;
-    const entry = slotViews.get(slotId);
-    if (entry && !entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.setZoomFactor(slot.zoom);
-    }
-    configStore.saveSoon();
-    pushState();
+    if (slot) setSlotZoom(slotId, slot.zoom + delta);
     return buildState();
   });
 
@@ -504,6 +563,10 @@ function registerIpc() {
       pushState();
     }
     return buildState();
+  });
+
+  ipcMain.handle("pq:slot-menu", (_ev, { slotId }) => {
+    showSlotContextMenu(slotId);
   });
 
   ipcMain.handle("pq:toggle-eco", () => {
@@ -523,6 +586,27 @@ function registerIpc() {
     hideToTray();
     return buildState();
   });
+
+  ipcMain.handle("pq:win-minimize", () => {
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+
+  ipcMain.handle("pq:win-maximize", () => {
+    if (!win || win.isDestroyed()) return buildState();
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    pushState();
+    return buildState();
+  });
+
+  ipcMain.handle("pq:win-close", () => {
+    if (!win || win.isDestroyed()) return;
+    if (cfg.closeToTray) hideToTray();
+    else {
+      isQuitting = true;
+      app.quit();
+    }
+  });
 }
 
 app.on("second-instance", () => {
@@ -535,20 +619,21 @@ app.whenReady().then(() => {
   cfg = configStore.load();
   app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
 
-  // Impede que o Windows suspenda os loops JS das 4 contas quando em segundo plano
   psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
 
   const icoPath = path.join(ROOT_DIR, "assets", "pokequad.ico");
   const appIcon = fs.existsSync(icoPath) ? icoPath : createAppIcon(64);
   registerIpc();
 
+  // Janela sem borda legada do Windows — visual integrado ultra-minimalista dark
   win = new BaseWindow({
     width: cfg.window.width,
     height: cfg.window.height,
     minWidth: 900,
     minHeight: 600,
+    frame: false,
     title: "PokeQuad Deck",
-    backgroundColor: "#090b10",
+    backgroundColor: "#18181b",
     icon: appIcon,
     show: !IS_SMOKE
   });
@@ -566,7 +651,7 @@ app.whenReady().then(() => {
       spellcheck: false
     }
   });
-  topbarView.setBackgroundColor("#11141f");
+  topbarView.setBackgroundColor("#09090b");
   win.contentView.addChildView(topbarView);
   topbarView.webContents.loadFile(path.join(__dirname, "..", "renderer", "topbar.html"));
 
@@ -586,18 +671,21 @@ app.whenReady().then(() => {
       cfg.window.maximized = false;
       configStore.saveSoon();
     }
+    pushState();
   });
 
   win.on("maximize", () => {
     cfg.window.maximized = true;
     configStore.saveSoon();
     layoutViews();
+    pushState();
   });
 
   win.on("unmaximize", () => {
     cfg.window.maximized = false;
     configStore.saveSoon();
     layoutViews();
+    pushState();
   });
 
   win.on("close", (ev) => {
@@ -609,7 +697,6 @@ app.whenReady().then(() => {
     configStore.flush();
   });
 
-  // Atualiza indicador de RAM a cada 5s
   metricsTimer = setInterval(() => {
     if (!inTrayMode) {
       computeRamMb();
@@ -618,7 +705,6 @@ app.whenReady().then(() => {
   }, 5000);
   metricsTimer.unref();
 
-  // Limpeza automática de cache a cada 15 min
   autoTrimTimer = setInterval(() => {
     trimMemory().catch(() => {});
   }, cfg.autoTrimMinutes * 60 * 1000);
@@ -637,7 +723,7 @@ app.whenReady().then(() => {
       console.log("SMOKE_REPORT=" + JSON.stringify(report));
       isQuitting = true;
       app.quit();
-    }, 6500);
+    }, 5500);
   }
 });
 

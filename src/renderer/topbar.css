@@ -3,25 +3,35 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
-  height: 40px;
+  height: 34px;
   overflow: hidden;
-  background: #11141f;
-  color: #e2e8f0;
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: #09090b;
+  color: #a1a1aa;
+  font-family: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, sans-serif;
   font-size: 12px;
-  border-bottom: 1px solid #1e2436;
+  border-bottom: 1px solid #18181b;
 }
 
 .bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 39px;
-  padding: 0 8px;
-  gap: 8px;
+  height: 33px;
+  padding-left: 8px;
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.drag-spacer {
+  flex: 1;
+  height: 100%;
+  min-width: 24px;
 }
 
 .left,
@@ -29,179 +39,291 @@ body {
 .slots {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid #262e45;
-  background: #181d2c;
-  color: #cbd5e1;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-  white-space: nowrap;
-}
-
-.btn:hover {
-  background: #22293e;
-  color: #f8fafc;
-}
-
-.btn-grid.active {
-  background: #4f46e5;
-  border-color: #6366f1;
-  color: #ffffff;
-}
-
-.btn-eco.active {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: #10b981;
-  color: #34d399;
-}
-
-.btn-ram strong {
-  color: #93c5fd;
-  font-variant-numeric: tabular-nums;
-}
-
-.btn-tray {
-  border-color: #334155;
-}
-
-.slot-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 4px 0 8px;
-  gap: 4px;
-  border-radius: 6px;
-  border: 1px solid #252c40;
-  background: #161a28;
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.slot-pill.active-slot {
-  border-color: var(--slot-color, #8b5cf6);
-  background: #1c2235;
-}
-
-.slot-pill.focused-layout {
-  box-shadow: 0 0 0 1px var(--slot-color, #8b5cf6);
-}
-
-.slot-pill.paused {
-  opacity: 0.55;
-}
-
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #64748b;
+.sep {
+  width: 1px;
+  height: 14px;
+  background: #1f1f23;
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
-.dot.online { background: #10b981; }
-.dot.loading { background: #f59e0b; }
-.dot.offline,
-.dot.crashed { background: #ef4444; }
-.dot.paused { background: #475569; }
-
-.slot-name {
+/* Ghost Minimalist Buttons */
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
   border: none;
+  border-radius: 5px;
   background: transparent;
-  color: #e2e8f0;
+  color: #71717a;
+  font-family: inherit;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-  max-width: 95px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  transition: background 0.12s ease, color 0.12s ease;
   white-space: nowrap;
 }
 
-.slot-name:hover {
-  background: rgba(255, 255, 255, 0.06);
+.ghost-btn:hover {
+  background: #141418;
+  color: #e4e4e7;
+}
+
+.view-btn.active {
+  background: #18181b;
+  color: #f4f4f5;
+}
+
+/* Clean Minimalist Account Tabs */
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  gap: 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: #71717a;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.tab:hover {
+  background: #141418;
+  color: #d4d4d8;
+}
+
+.tab.is-active {
+  background: #16161a;
+  color: #f4f4f5;
+}
+
+.tab.is-focused::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 1px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: #e4e4e7;
+}
+
+.tab.is-paused {
+  opacity: 0.42;
+}
+
+/* Micro Status Dot (5px) */
+.status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3f3f46;
+  flex-shrink: 0;
+  transition: background 0.2s ease;
+}
+
+.status-dot.online { background: #10b981; }
+.status-dot.loading { background: #eab308; }
+.status-dot.offline,
+.status-dot.crashed { background: #ef4444; }
+.status-dot.paused { background: #3f3f46; }
+
+.tab-label {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
 }
 
 .rename-input {
-  width: 82px;
-  height: 20px;
-  background: #0d1018;
-  border: 1px solid #6366f1;
-  border-radius: 4px;
-  color: #fff;
+  width: 80px;
+  height: 18px;
+  background: #09090b;
+  border: 1px solid #3f3f46;
+  border-radius: 3px;
+  color: #f4f4f5;
+  font-family: inherit;
   font-size: 11.5px;
   padding: 0 4px;
   outline: none;
 }
 
-.mini-btn {
-  width: 21px;
-  height: 21px;
+/* Hover-only micro controls inside tab (keeps resting bar ultra-clean) */
+.tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-width 0.16s ease, opacity 0.14s ease;
+}
+
+.tab:hover .tab-actions,
+.tab.sound-on .tab-actions {
+  max-width: 60px;
+  opacity: 1;
+}
+
+.tab.sound-on:not(:hover) .tab-act-hide {
+  display: none;
+}
+
+.tab-icon {
+  width: 18px;
+  height: 18px;
   border: none;
-  border-radius: 4px;
+  border-radius: 3px;
   background: transparent;
-  color: #94a3b8;
-  font-size: 11px;
+  color: #71717a;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  transition: color 0.12s, background 0.12s;
 }
 
-.mini-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+.tab-icon:hover {
+  background: #222228;
+  color: #f4f4f5;
 }
 
-.mini-btn.unmuted {
-  color: #38bdf8;
+.tab-icon.sound-active {
+  color: #e4e4e7;
 }
 
-.mini-btn.power-on {
-  color: #34d399;
-}
-
-.zoom-box {
+/* Right Telemetry & Controls */
+.zoom-group {
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  border: 1px solid #262e45;
-  border-radius: 6px;
-  background: #181d2c;
-  padding: 0 2px;
+  height: 24px;
+  padding: 0 3px;
+  border-radius: 5px;
+  color: #71717a;
 }
 
-.zoom-box span {
-  min-width: 36px;
-  text-align: center;
-  font-size: 11px;
-  color: #cbd5e1;
+.zoom-group:hover {
+  background: #141418;
+  color: #d4d4d8;
+}
+
+.micro-icon {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.45;
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.zoom-group:hover .micro-icon {
+  opacity: 1;
+}
+
+.micro-icon:hover {
+  background: #222228;
+  color: #f4f4f5;
+}
+
+.mono-dim {
   font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: #71717a;
+  min-width: 32px;
+  text-align: center;
 }
 
-.icon-btn {
-  width: 22px;
-  height: 22px;
+.meta-btn {
+  padding: 0 7px;
+  gap: 5px;
+}
+
+.eco-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3f3f46;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.meta-btn.eco-active {
+  color: #d4d4d8;
+}
+
+.meta-btn.eco-active .eco-dot {
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.45);
+}
+
+.icon-action {
+  width: 26px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #71717a;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.icon-action:hover {
+  background: #141418;
+  color: #f4f4f5;
+}
+
+/* Native-style Frameless Caption Buttons */
+.win-controls {
+  display: inline-flex;
+  align-items: stretch;
+  height: 33px;
+  margin-left: 2px;
+}
+
+.win-btn {
+  width: 38px;
+  height: 33px;
   border: none;
   background: transparent;
-  color: #94a3b8;
-  font-size: 13px;
+  color: #71717a;
   cursor: pointer;
-  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.1s ease, color 0.1s ease;
 }
 
-.icon-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+.win-btn:hover {
+  background: #18181b;
+  color: #f4f4f5;
+}
+
+.win-btn.win-close:hover {
+  background: #dc2626;
+  color: #ffffff;
 }

@@ -3,40 +3,84 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
-  <title>PokeQuad Topbar</title>
+  <title>PokeQuad</title>
   <link rel="stylesheet" href="topbar.css" />
 </head>
 <body>
   <header class="bar">
-    <div class="left">
-      <button id="btn-grid" class="btn btn-grid active" title="Grade 2x2 (Alt+0)">
-        <span class="grid-icon">⊞</span> 2×2
+    <!-- Left: App Mark + Layout Toggle + Clean Ghost Tabs -->
+    <div class="left no-drag">
+      <button id="btn-grid" class="ghost-btn view-btn active" title="Grade 2×2 (Alt+0)">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="2" width="5" height="5" rx="1" />
+          <rect x="9" y="2" width="5" height="5" rx="1" />
+          <rect x="2" y="9" width="5" height="5" rx="1" />
+          <rect x="9" y="9" width="5" height="5" rx="1" />
+        </svg>
+        <span>2×2</span>
       </button>
-      <div id="slots" class="slots"></div>
+
+      <span class="sep"></span>
+
+      <nav id="slots" class="slots" aria-label="Contas"></nav>
     </div>
 
-    <div class="right">
-      <div class="zoom-box" title="Zoom da conta selecionada">
-        <button id="zoom-out" class="icon-btn">−</button>
-        <span id="zoom-val">85%</span>
-        <button id="zoom-in" class="icon-btn">+</button>
+    <!-- Center: Clean Draggable Space -->
+    <div class="drag-spacer"></div>
+
+    <!-- Right: Minimalist Telemetry + Actions + Window Caption -->
+    <div class="right no-drag">
+      <div class="zoom-group" title="Zoom da conta selecionada">
+        <button id="zoom-out" class="micro-icon" aria-label="Diminuir zoom">
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 8h9"/></svg>
+        </button>
+        <span id="zoom-val" class="mono-dim">85%</span>
+        <button id="zoom-in" class="micro-icon" aria-label="Aumentar zoom">
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        </button>
       </div>
 
-      <button id="btn-eco" class="btn btn-eco" title="Modo Eco: reduz FPS da placa de vídeo mantendo o jogo 100% ativo">
-        Eco
+      <button id="btn-eco" class="ghost-btn meta-btn" title="Modo Eco: limita FPS das abas inativas sem pausar o jogo">
+        <span id="eco-dot" class="eco-dot"></span>
+        <span>Eco</span>
       </button>
 
-      <button id="btn-ram" class="btn btn-ram" title="Clique para limpar cache de RAM das 4 sessões">
-        RAM: <strong id="ram-val">-- MB</strong>
+      <button id="btn-ram" class="ghost-btn meta-btn mono-dim" title="Clique para limpar cache de memória das 4 sessões">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="10" height="8" rx="1.5" />
+          <path d="M6 2v2M10 2v2M6 12v2M10 12v2" />
+        </svg>
+        <span id="ram-val">-- MB</span>
       </button>
 
-      <button id="btn-reload-all" class="btn" title="Recarregar todas as contas ativas">
-        ↻ Todas
+      <button id="btn-reload-all" class="icon-action" title="Recarregar todas as contas">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+          <path d="M13.5 2.5v2.8h-2.8" />
+        </svg>
       </button>
 
-      <button id="btn-tray" class="btn btn-tray" title="Ocultar na bandeja do relógio (1 FPS ultra-econômico)">
-        Bandeja
+      <button id="btn-tray" class="icon-action" title="Ocultar na bandeja do sistema (1 FPS)">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 2.5v7.5M5 7.2 8 10.2l3-3" />
+          <path d="M3 13h10" />
+        </svg>
       </button>
+
+      <span class="sep"></span>
+
+      <!-- Minimalist Native-Feel Window Controls -->
+      <div class="win-controls">
+        <button id="win-min" class="win-btn" title="Minimizar" aria-label="Minimizar">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6h8"/></svg>
+        </button>
+        <button id="win-max" class="win-btn" title="Maximizar / Restaurar" aria-label="Maximizar">
+          <svg id="win-max-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="2" width="8" height="8" rx="0.8"/></svg>
+        </button>
+        <button id="win-close" class="win-btn win-close" title="Ocultar na bandeja (ou clique direito no ícone do relógio para sair)" aria-label="Fechar">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+        </button>
+      </div>
     </div>
   </header>
   <script src="topbar.js"></script>
