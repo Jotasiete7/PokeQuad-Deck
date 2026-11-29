@@ -19,6 +19,7 @@ const ramVal = document.getElementById("ram-val");
 const zoomVal = document.getElementById("zoom-val");
 const zoomIn = document.getElementById("zoom-in");
 const zoomOut = document.getElementById("zoom-out");
+const btnVault = document.getElementById("btn-vault");
 const btnWatchers = document.getElementById("btn-watchers");
 const watcherDot = document.getElementById("watcher-dot");
 const btnReloadAll = document.getElementById("btn-reload-all");
@@ -305,6 +306,7 @@ btnLayout.addEventListener("contextmenu", (ev) => {
 });
 btnLayoutMenu.addEventListener("click", () => window.pokeQuad.showLayoutMenu());
 btnProfiles.addEventListener("click", () => window.pokeQuad.showProfilesMenu());
+btnVault.addEventListener("click", () => window.pokeQuad.showVaultMenu());
 btnWatchers.addEventListener("click", () => window.pokeQuad.showWatchersMenu());
 btnSettings.addEventListener("click", () => window.pokeQuad.showSettingsMenu());
 

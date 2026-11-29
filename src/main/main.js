@@ -962,6 +962,70 @@ function showProfilesMenu() {
   Menu.buildFromTemplate([...items, ...extra]).popup({ window: win });
 }
 
+function showVaultGlobalMenu() {
+  if (!win || win.isDestroyed()) return;
+  const items = cfg.slots.map((s) => {
+    const entry = slotViews.get(s.id);
+    const hasSaved = vault.has(s.id);
+    const savedUser = vault.usernameOf(s.id);
+    return {
+      label: hasSaved ? `${s.id}. ${s.name}  (${savedUser} ✓)` : `${s.id}. ${s.name}  (Sem senha salva)`,
+      submenu: [
+        {
+          label: "Preencher login salvo nesta conta (Ctrl+Shift+L)",
+          enabled: Boolean(s.enabled && hasSaved && entry),
+          click: async () => {
+            const res = await vault.fillIntoPage(s.id, entry.view.webContents);
+            sendToast(res.ok ? `Credenciais preenchidas em ${s.name}` : res.reason);
+          }
+        },
+        {
+          label: "Salvar usuário e senha digitados agora na tela desta conta",
+          enabled: Boolean(s.enabled && entry),
+          click: async () => {
+            const res = await vault.captureFromPage(s.id, entry.view.webContents);
+            sendToast(
+              res.ok
+                ? `Login "${res.username}" criptografado no Cofre!`
+                : res.reason || "Digite nos campos da tela primeiro"
+            );
+            pushState();
+          }
+        },
+        {
+          label: "Apagar login salvo",
+          enabled: hasSaved,
+          click: () => {
+            vault.remove(s.id);
+            sendToast(`Login removido de ${s.name}`);
+            pushState();
+          }
+        }
+      ]
+    };
+  });
+
+  items.push(
+    { type: "separator" },
+    {
+      label: "Preencher login em TODAS as contas abertas",
+      click: async () => {
+        let filled = 0;
+        for (const s of cfg.slots) {
+          const entry = slotViews.get(s.id);
+          if (s.enabled && entry && vault.has(s.id)) {
+            const r = await vault.fillIntoPage(s.id, entry.view.webContents);
+            if (r.ok) filled++;
+          }
+        }
+        sendToast(filled > 0 ? `${filled} conta(s) preenchida(s)` : "Nenhuma tela de login pronta");
+      }
+    }
+  );
+
+  Menu.buildFromTemplate(items).popup({ window: win });
+}
+
 function showWatchersMenu() {
   if (!win || win.isDestroyed()) return;
   const hasHook = watcherEngine && watcherEngine.hasWebhook();
@@ -1383,6 +1447,7 @@ function registerIpc(appIcon) {
   ipcMain.handle("pq:layout-menu", () => showLayoutMenu());
   ipcMain.handle("pq:profiles-menu", () => showProfilesMenu());
   ipcMain.handle("pq:watchers-menu", () => showWatchersMenu());
+  ipcMain.handle("pq:vault-menu", () => showVaultGlobalMenu());
   ipcMain.handle("pq:settings-menu", () => showSettingsMenu());
 
   ipcMain.handle("pq:save-profile", (_ev, { name }) => {
