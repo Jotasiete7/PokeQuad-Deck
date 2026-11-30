@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("pokeQuad", {
   saveCustomProfile: (name) => ipcRenderer.invoke("pq:save-profile", { name }),
   showWatchersMenu: () => ipcRenderer.invoke("pq:watchers-menu"),
   showVaultMenu: () => ipcRenderer.invoke("pq:vault-menu"),
+  toggleCentral: () => ipcRenderer.invoke("pq:toggle-central"),
   addWatcherPhrase: (text) => ipcRenderer.invoke("pq:add-watcher", { text }),
   showSettingsMenu: () => ipcRenderer.invoke("pq:settings-menu"),
   toggleSlot: (slotId) => ipcRenderer.invoke("pq:toggle-slot", { slotId }),

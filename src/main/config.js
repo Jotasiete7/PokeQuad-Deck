@@ -62,6 +62,23 @@ const VALID_TRIO = ["main-left", "top-two", "columns"];
 const VALID_DUO = ["side-by-side", "stacked"];
 const VALID_AUDIO = ["manual", "active-only", "mute-all"];
 
+function clampNum(v, min, max, def) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max ? n : def;
+}
+
+function sanitizeHud(raw) {
+  const h = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: h.enabled !== false,
+    badges: h.badges !== false,
+    lowBalls: Math.round(clampNum(h.lowBalls, 0, 10000000, 1000)),
+    lowPotions: Math.round(clampNum(h.lowPotions, 0, 10000000, 500)),
+    lowHours: clampNum(h.lowHours, 0, 48, 1),
+    stallMinutes: Math.round(clampNum(h.stallMinutes, 0, 120, 3))
+  };
+}
+
 class ConfigStore {
   constructor(dataDir) {
     this.dir = dataDir;
@@ -154,6 +171,7 @@ class ConfigStore {
       bossKeyEnabled: src.bossKeyEnabled !== false,
       autoTrimMinutes: [0, 10, 15, 30].includes(autoTrim) ? autoTrim : 15,
       autoReloadMb: [0, 350, 450].includes(autoReloadMb) ? autoReloadMb : 0,
+      hud: sanitizeHud(src.hud),
       watchersEnabled: src.watchersEnabled !== false,
       notifyWindows: src.notifyWindows !== false,
       discordWebhookEnc: typeof src.discordWebhookEnc === "string" ? src.discordWebhookEnc : "",
@@ -195,4 +213,4 @@ class ConfigStore {
   }
 }
 
-module.exports = { ConfigStore, POKEIDLE_URL };
+module.exports = { ConfigStore, POKEIDLE_URL, sanitizeHud };

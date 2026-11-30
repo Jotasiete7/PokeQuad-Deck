@@ -110,6 +110,27 @@ class WatcherEngine {
     }
   }
 
+  // Notificação genérica (Central Quad: shiny, estoque baixo, hunt parada)
+  notifyCustom({ slotId, title, body, discord }) {
+    const cfg = this.getConfig();
+    if (cfg.notifyWindows && Notification.isSupported()) {
+      const n = new Notification({ title, body, icon: this.appIcon || undefined, silent: false });
+      this.liveNotifications.add(n);
+      const release = () => this.liveNotifications.delete(n);
+      n.on("click", () => {
+        release();
+        this.onAlert({ slotId, focusNow: true });
+      });
+      n.on("close", release);
+      n.on("failed", release);
+      setTimeout(release, 60000).unref();
+      n.show();
+    }
+    if (discord && this.hasWebhook()) {
+      this.sendDiscord(discord).catch(() => {});
+    }
+  }
+
   notifyHit({ slotId, slotName, phrase }) {
     const cfg = this.getConfig();
 

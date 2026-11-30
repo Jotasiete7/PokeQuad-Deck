@@ -24,6 +24,7 @@ const ramVal = document.getElementById("ram-val");
 const zoomVal = document.getElementById("zoom-val");
 const zoomIn = document.getElementById("zoom-in");
 const zoomOut = document.getElementById("zoom-out");
+const btnCentral = document.getElementById("btn-central");
 const btnVault = document.getElementById("btn-vault");
 const btnWatchers = document.getElementById("btn-watchers");
 const watcherDot = document.getElementById("watcher-dot");
@@ -121,6 +122,56 @@ function updateMaxIcon(maximized) {
   }
 }
 
+function fmtK(n) {
+  if (n === null || n === undefined) return "—";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(".", ",")}M`;
+  if (n >= 1e4) return `${Math.round(n / 1e3)}k`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(".", ",")}k`;
+  return String(n);
+}
+
+function fmtH(h) {
+  if (h === null || h === undefined || !Number.isFinite(h)) return "";
+  if (h > 99) return ">99h";
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}min`;
+  return `${Math.floor(h)}h${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+}
+
+function hudTagOf(s) {
+  const h = s.hud;
+  if (!s.enabled || !h || h.login) return "";
+  const parts = [];
+  if (h.balls !== null) parts.push(`Bolas ${fmtK(h.balls)}${h.hoursBalls ? ` (~${fmtH(h.hoursBalls)})` : ""}`);
+  if (h.potions !== null) parts.push(`Poções ${fmtK(h.potions)}${h.hoursPotions ? ` (~${fmtH(h.hoursPotions)})` : ""}`);
+  if (h.sessionOpen && h.shinySeen !== null) parts.push(`Shiny ${h.shinySeen}/${h.shinyCaught ?? 0}`);
+  if (h.stalled) parts.push("HUNT PARADA");
+  return parts.length ? ` · ${parts.join(" · ")}` : "";
+}
+
+function buildMeta(meta, h) {
+  meta.replaceChildren();
+  if (h.stalled) {
+    const p = document.createElement("span");
+    p.className = "mi";
+    p.appendChild(makeSvg(["M6 4v8", "M10 4v8"], "0 0 16 16", 9));
+    meta.appendChild(p);
+  }
+  if (h.balls !== null) {
+    const b = document.createElement("span");
+    b.className = "mi";
+    b.appendChild(makeSvg(["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0", "M2.5 8h11"], "0 0 16 16", 9));
+    b.appendChild(document.createTextNode(fmtK(h.balls)));
+    meta.appendChild(b);
+  }
+  if (h.sessionOpen && h.shinySeen !== null) {
+    const st = document.createElement("span");
+    st.className = `mi${h.shinySeen > 0 ? " shiny-hit" : ""}`;
+    st.appendChild(makeSvg(["M8 2l1.6 3.9L14 6.3l-3.3 2.8 1 4.2L8 11.1l-3.7 2.2 1-4.2L2 6.3l4.4-.4z"], "0 0 16 16", 9));
+    st.appendChild(document.createTextNode(`${h.shinySeen}/${h.shinyCaught ?? 0}`));
+    meta.appendChild(st);
+  }
+}
+
 // Cria o nó DOM da aba apenas 1 vez; atualizações posteriores são 100% incrementais (Bug #11)
 function ensureTabDom(slotId) {
   if (tabDomMap.has(slotId)) return tabDomMap.get(slotId);
@@ -197,7 +248,11 @@ function ensureTabDom(slotId) {
   });
 
   actions.append(muteBtn, reloadBtn, closeOrOpenBtn);
-  tab.append(dot, labelBtn, popBadge, actions);
+
+  const meta = document.createElement("span");
+  meta.className = "tab-meta hidden";
+
+  tab.append(dot, labelBtn, meta, popBadge, actions);
   slotsEl.appendChild(tab);
 
   const refs = {
@@ -208,6 +263,8 @@ function ensureTabDom(slotId) {
     muteBtn,
     reloadBtn,
     closeOrOpenBtn,
+    meta,
+    metaSig: "",
     lastMuted: null,
     lastEnabled: null
   };
@@ -221,6 +278,7 @@ function render(state) {
 
   updateLayoutIndicator(state);
   btnEco.classList.toggle("eco-active", Boolean(state.ecoMode));
+  btnCentral.classList.toggle("central-on", Boolean(state.centralOpen));
   btnWatchers.classList.toggle("watchers-on", Boolean(state.watchersEnabled && state.activeWatchersCount > 0));
   watcherDot.classList.toggle("hidden", !(state.alertCount > 0));
 
@@ -255,9 +313,24 @@ function render(state) {
       const ramTag = s.enabled && s.ramMb ? ` · ${s.ramMb} MB` : "";
       const alertTag = s.alertText ? ` · ALERTA: "${s.alertText}"` : "";
       const nextTitle = s.enabled
-        ? `${s.name}${ramTag}${alertTag} — Clique: Focar · Direito: Opções / Cofre / Popout`
+        ? `${s.name}${ramTag}${hudTagOf(s)}${alertTag} — Clique: Focar · Direito: Opções / Cofre / Popout`
         : `${s.name} (Fechada) — Clique para abrir esta conta`;
       if (labelBtn.title !== nextTitle) labelBtn.title = nextTitle;
+    }
+
+    const h = s.hud;
+    const showMeta = Boolean(
+      state.hudBadges && s.enabled && h && !h.login && (h.balls !== null || (h.sessionOpen && h.shinySeen !== null) || h.stalled)
+    );
+    refs.meta.classList.toggle("hidden", !showMeta);
+    if (showMeta) {
+      const sig = [h.balls, h.sessionOpen, h.shinySeen, h.shinyCaught, h.lowBalls, h.lowPotions, h.stalled].join("|");
+      if (refs.metaSig !== sig) {
+        refs.metaSig = sig;
+        buildMeta(refs.meta, h);
+        refs.meta.classList.toggle("warn", Boolean(h.lowBalls || h.lowPotions));
+        refs.meta.classList.toggle("bad", Boolean(h.stalled));
+      }
     }
 
     popBadge.classList.toggle("hidden", !s.popout);
@@ -353,6 +426,7 @@ btnLayout.addEventListener("contextmenu", (ev) => {
 });
 btnLayoutMenu.addEventListener("click", () => window.pokeQuad.showLayoutMenu());
 btnProfiles.addEventListener("click", () => window.pokeQuad.showProfilesMenu());
+btnCentral.addEventListener("click", () => window.pokeQuad.toggleCentral());
 btnVault.addEventListener("click", () => window.pokeQuad.showVaultMenu());
 btnWatchers.addEventListener("click", () => window.pokeQuad.showWatchersMenu());
 btnSettings.addEventListener("click", () => window.pokeQuad.showSettingsMenu());

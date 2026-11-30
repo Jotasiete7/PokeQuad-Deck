@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://pokeidle.io https://*.pokeidle.io; style-src 'self' 'unsafe-inline';" />
+  <title>Central Quad</title>
+  <link rel="stylesheet" href="central.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="head">
+      <div class="title">
+        <span class="t">Central Quad</span>
+        <span class="sub" id="sub">Leitura passiva · atualiza a cada 5s</span>
+      </div>
+      <div class="actions">
+        <button id="btn-copy" class="btn" title="Copiar resumo das contas (texto pronto para Discord)">Copiar resumo</button>
+        <button id="btn-close" class="btn icon" title="Fechar (Esc ou Alt+S)" aria-label="Fechar">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="totals" id="totals"></section>
+    <section class="grid" id="grid"></section>
+
+    <section class="bottom">
+      <div class="panel">
+        <div class="ph"><span>Diário de Shinies</span><button id="btn-clear-diary" class="link">limpar</button></div>
+        <ol id="diary" class="diary"></ol>
+      </div>
+      <div class="panel">
+        <div class="ph"><span>Alertas</span></div>
+        <div class="form">
+          <label>Avisar quando Pokébolas abaixo de <input type="number" id="in-balls" min="0" step="100" /></label>
+          <label>Avisar quando Poções abaixo de <input type="number" id="in-pots" min="0" step="100" /></label>
+          <label>Ou quando o estoque durar menos de (horas) <input type="number" id="in-hours" min="0" max="48" step="0.5" /></label>
+          <label>Hunt parada após (minutos sem XP) <input type="number" id="in-stall" min="0" max="120" step="1" /></label>
+          <label class="chk"><input type="checkbox" id="in-badges" /> Mostrar estoque e shiny nas abas da barra</label>
+        </div>
+        <p class="note">Somente aviso: o PokeQuad nunca clica, compra ou joga por você.</p>
+      </div>
+    </section>
+  </div>
+  <script src="central.js"></script>
+</body>
+</html>

@@ -40,6 +40,7 @@ No Windows, execute `Criar-Atalho-Desktop.ps1` uma vez para gerar o atalho **Pok
 | `Alt + 0` | Grade Adaptativa (1 a 4 contas) |
 | `Alt + 1..4` | Focar conta em tela cheia |
 | `Alt + M` / `Alt + Shift + 1..4` | Layout Principal + Alts na lateral |
+| `Alt + S` | Abrir / fechar a **Central Quad** (Sessão e Estoque das 4 contas) |
 | `F11` | Modo Imersivo (100% tela cheia sem barra) |
 | `Ctrl + Shift + L` | Preencher login salvo da conta ativa |
 | `Ctrl + Alt + B` | **Boss Key** global (esconde tudo na bandeja e silencia áudio) |
@@ -52,6 +53,7 @@ PokeQuad-Deck/
 ├── src/
 │   ├── main/
 │   │   ├── main.js          # Orquestrador Electron, geometria adaptativa, Popout e IPC
+│   │   ├── hud.js           # Coletor passivo da HUD, autonomia de estoque e diário de Shinies
 │   │   ├── config.js        # Persistência sanitizada de configurações e perfis
 │   │   ├── liveness.js      # Detector de WebSocket morto via CDP Network
 │   │   ├── watchers.js      # Vigia de palavras em Isolated World + Discord Webhook
@@ -60,11 +62,15 @@ PokeQuad-Deck/
 │   │   ├── backup.js        # Exportador .zip nativo de sessões ignorando pastas de cache
 │   │   └── icon.js          # Gerador de badge dinâmico de alerta na bandeja
 │   ├── preload/
-│   │   └── topbar.js        # Ponte IPC isolada (contextBridge)
+│   │   ├── topbar.js        # Ponte IPC isolada da barra superior
+│   │   └── central.js       # Ponte IPC isolada da Central Quad
 │   └── renderer/
 │       ├── topbar.html      # Barra superior minimalista Dark Obsidian (34px)
-│       ├── topbar.css       # Estilização sem bordas e animações sutis de alerta
-│       └── topbar.js        # Renderização incremental do DOM sem flicker
+│       ├── topbar.css       # Estilização sem bordas e micro-badges ao vivo
+│       ├── topbar.js        # Renderização incremental do DOM sem flicker
+│       ├── central.html     # Dashboard Central Quad (Sessão 4x + Totais + Diário)
+│       ├── central.css      # Visual Dark Obsidian da Central Quad
+│       └── central.js       # Renderização dos cards comparativos e controles de alerta
 ├── Criar-Atalho-Desktop.ps1 # Gerador de atalho nativo do Windows (.lnk)
 ├── iniciar.bat              # Inicializador rápido sem janela de terminal
 └── CHANGELOG.md             # Histórico detalhado de versões

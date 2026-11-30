@@ -447,3 +447,29 @@ body {
   background: #dc2626;
   color: #ffffff;
 }
+
+/* Micro-badges da Central Quad nas abas (estoque · shiny · hunt parada) */
+.tab-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #71717a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tab-meta .mi {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tab-meta.warn { color: #facc15; }
+.tab-meta.bad { color: #f87171; }
+.tab-meta .shiny-hit { color: #facc15; }
+
+.meta-btn.central-on {
+  background: #18181b;
+  color: #f4f4f5;
+}

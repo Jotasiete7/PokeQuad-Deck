@@ -25,6 +25,8 @@ const { CredentialVault } = require("./vault");
 const { LivenessMonitor } = require("./liveness");
 const { EventLogger } = require("./events");
 const { createLightBackupZip } = require("./backup");
+const { HudTracker, HUD_SCRIPT, HUD_DIAG_SCRIPT, formatReport } = require("./hud");
+const { sanitizeHud } = require("./config");
 
 // ============================================================================
 // 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
@@ -120,6 +122,10 @@ let gpuBaseMb = 0;
 let lastGpuCleanAt = 0;
 let expectingGpuClean = false;
 let gpuCrashTimes = [];
+let hudTracker = null;
+let hudTimer = null;
+let centralView = null;
+const hudBusy = new Set();
 let metricsTimer = null;
 let autoTrimTimer = null;
 let ramGuardTimer = null;
@@ -362,6 +368,8 @@ function buildState() {
     watchersEnabled: cfg.watchersEnabled,
     activeWatchersCount,
     alertCount: slotAlerts.size,
+    hudBadges: Boolean(cfg.hud && cfg.hud.enabled && cfg.hud.badges),
+    centralOpen: Boolean(centralView),
     immersiveF11,
     activeProfileId: cfg.activeProfileId,
     maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
@@ -380,6 +388,7 @@ function buildState() {
         popout: popoutWindows.has(s.id),
         hasSavedLogin: vault.has(s.id),
         alertText: slotAlerts.get(s.id) || "",
+        hud: hudTracker && s.enabled ? hudTracker.summary(s.id) : null,
         ramMb: runtime ? runtime.ramMb : 0,
         status: !s.enabled ? "paused" : runtime ? runtime.status : "loading"
       };
@@ -463,6 +472,11 @@ function toggleImmersiveF11() {
 // 4. MOTOR DE GEOMETRIA ADAPTATIVA (1 a 4 Contas)
 // ============================================================================
 function layoutViews() {
+  layoutViewsCore();
+  positionCentral();
+}
+
+function layoutViewsCore() {
   if (!win || win.isDestroyed()) return;
   const [contentW, contentH] = win.getContentSize();
   const barH = immersiveF11 ? 0 : TOPBAR_HEIGHT;
@@ -623,6 +637,163 @@ function layoutViews() {
 // ============================================================================
 // 5. POPOUT PARA 2º MONITOR (0 MB extra) & CRIAÇÃO SEGURA DE SLOTS
 // ============================================================================
+// ============================================================================
+// CENTRAL QUAD (painel sob demanda — criado ao abrir, destruído ao fechar: 0 MB parado)
+// ============================================================================
+function positionCentral() {
+  if (!centralView || !win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  const top = immersiveF11 ? 0 : TOPBAR_HEIGHT;
+  centralView.setBounds({ x: 0, y: top, width: w, height: Math.max(100, h - top) });
+  win.contentView.addChildView(centralView);
+  if (topbarView && !immersiveF11) win.contentView.addChildView(topbarView);
+}
+
+function buildCentralSnapshot() {
+  return hudTracker.snapshot(
+    cfg.slots.map((s) => ({ id: s.id, name: s.name, color: s.color, enabled: s.enabled })),
+    cfg.hud
+  );
+}
+
+function pushCentral() {
+  if (centralView && !centralView.webContents.isDestroyed()) {
+    centralView.webContents.send("pqc:data", buildCentralSnapshot());
+  }
+}
+
+function openCentral() {
+  if (centralView || !win || win.isDestroyed()) return;
+  centralView = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, "..", "preload", "central.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false
+    }
+  });
+  centralView.setBackgroundColor("#09090b");
+  const wc = centralView.webContents;
+  wc.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    if (input.key === "Escape" || (input.alt && input.key.toLowerCase() === "s")) {
+      event.preventDefault();
+      closeCentral();
+    } else if (input.key === "F11") {
+      event.preventDefault();
+      toggleImmersiveF11();
+    }
+  });
+  wc.on("will-navigate", (event) => event.preventDefault());
+  wc.loadFile(path.join(__dirname, "..", "renderer", "central.html"));
+  positionCentral();
+  wc.focus();
+  runHudCollector().catch(() => {});
+  pushState();
+}
+
+function closeCentral() {
+  if (!centralView) return;
+  const v = centralView;
+  centralView = null;
+  try { win.contentView.removeChildView(v); } catch {}
+  try {
+    if (!v.webContents.isDestroyed()) v.webContents.close();
+  } catch {}
+  pushState();
+}
+
+function toggleCentral() {
+  if (centralView) closeCentral();
+  else openCentral();
+}
+
+function handleHudEvents(slot, events) {
+  for (const ev of events) {
+    if (ev.type === "shiny") {
+      const caught = ev.kind === "caught";
+      const what = `${caught ? "capturou" : "viu"} ${ev.diff > 1 ? `${ev.diff} shinies` : "um shiny"}`;
+      const where = ev.map ? ` em ${ev.map}` : "";
+      eventLog.add("shiny", `${slot.name} ${what}${where} (total ${ev.total})`);
+      raiseSlotAlert(slot.id, caught ? "Shiny capturado!" : "Shiny visto!");
+      watcherEngine.notifyCustom({
+        slotId: slot.id,
+        title: `PokeQuad · ${slot.name}`,
+        body: `${caught ? "Shiny CAPTURADO" : "Shiny visto"}${where} — total ${ev.total}`,
+        discord: `✨ **${slot.name}**${ev.nick ? ` (${ev.nick})` : ""} ${what}${where} — total ${ev.total}`
+      });
+    } else if (ev.type === "low") {
+      eventLog.add("estoque", `${slot.name}: ${ev.text}`);
+      raiseSlotAlert(slot.id, ev.text);
+      watcherEngine.notifyCustom({
+        slotId: slot.id,
+        title: `PokeQuad · ${slot.name}`,
+        body: `${ev.text}. Clique para abrir a conta e reabastecer no Market.`,
+        discord: `⚠️ **${slot.name}** — ${ev.text}`
+      });
+    } else if (ev.type === "restocked") {
+      const current = slotAlerts.get(slot.id) || "";
+      if (/baixas/.test(current)) clearSlotAlert(slot.id);
+    } else if (ev.type === "stall") {
+      eventLog.add("hunt", `${slot.name}: ${ev.text}`);
+      raiseSlotAlert(slot.id, ev.text);
+      watcherEngine.notifyCustom({
+        slotId: slot.id,
+        title: `PokeQuad · ${slot.name}`,
+        body: `${ev.text}. Pode ter acabado poção/revive ou saído da hunt.`,
+        discord: `⏸️ **${slot.name}** — ${ev.text}`
+      });
+    } else if (ev.type === "resumed") {
+      const current = slotAlerts.get(slot.id) || "";
+      if (/^Hunt parada/.test(current)) clearSlotAlert(slot.id);
+      eventLog.add("hunt", `${slot.name}: hunt voltou a render XP`);
+    }
+  }
+}
+
+// Lê a HUD das contas abertas (somente leitura, Isolated World, a cada 5s)
+async function runHudCollector() {
+  if (!hudTracker || !cfg.hud.enabled) return;
+  const jobs = [];
+  for (const s of cfg.slots) {
+    if (!s.enabled || hudBusy.has(s.id)) continue;
+    const entry = slotViews.get(s.id);
+    if (!entry || entry.view.webContents.isDestroyed() || entry.view.webContents.isLoading()) continue;
+    hudBusy.add(s.id);
+    jobs.push(
+      entry.view.webContents
+        .executeJavaScriptInIsolatedWorld(1210, [{ code: HUD_SCRIPT }])
+        .then((data) => {
+          const events = hudTracker.update(s.id, s.name, data);
+          if (events.length) handleHudEvents(s, events);
+        })
+        .catch(() => {})
+        .finally(() => hudBusy.delete(s.id))
+    );
+  }
+  await Promise.allSettled(jobs);
+  pushCentral();
+}
+
+async function generateHudDiagnostic() {
+  const out = { generatedAt: new Date().toISOString(), slots: [] };
+  for (const s of cfg.slots) {
+    const entry = slotViews.get(s.id);
+    if (!s.enabled || !entry || entry.view.webContents.isDestroyed()) continue;
+    try {
+      const data = await entry.view.webContents.executeJavaScriptInIsolatedWorld(1210, [{ code: HUD_DIAG_SCRIPT }]);
+      out.slots.push({ id: s.id, name: s.name, data });
+    } catch (err) {
+      out.slots.push({ id: s.id, name: s.name, error: String((err && err.message) || err) });
+    }
+  }
+  const file = path.join(DATA_DIR, "hud-diagnostico.json");
+  fs.writeFileSync(file, JSON.stringify(out, null, 2), "utf8");
+  eventLog.add("sistema", "Diagnóstico da HUD gerado (dados/hud-diagnostico.json)");
+  sendToast("Diagnóstico salvo em dados/hud-diagnostico.json");
+}
+
 function togglePopoutSlot(slotId, appIcon) {
   const slot = cfg.slots.find((s) => s.id === slotId);
   const entry = slotViews.get(slotId);
@@ -865,6 +1036,11 @@ function createSlotView(slotCfg) {
     }
 
     if (!input.alt) return;
+    if (input.key.toLowerCase() === "s") {
+      event.preventDefault();
+      toggleCentral();
+      return;
+    }
     if (input.key === "0") {
       event.preventDefault();
       setLayout("grid");
@@ -903,6 +1079,7 @@ function destroySlotView(slotId) {
   if (entry.retryTimer) clearTimeout(entry.retryTimer);
   if (watcherEngine) watcherEngine.forgetSlot(slotId);
   if (livenessMonitor) livenessMonitor.detach(slotId);
+  if (hudTracker) hudTracker.forget(slotId);
   clearSlotAlert(slotId);
 
   if (win && !win.isDestroyed()) {
@@ -1333,6 +1510,46 @@ function showSettingsMenu() {
     },
     { type: "separator" },
     {
+      label: "Central Quad (leitura passiva)",
+      submenu: [
+        { label: "Abrir / fechar Central (Alt+S)", click: () => toggleCentral() },
+        {
+          label: "Coletar estatísticas das contas",
+          type: "checkbox",
+          checked: cfg.hud.enabled,
+          click: () => {
+            cfg.hud.enabled = !cfg.hud.enabled;
+            configStore.saveSoon();
+            pushState();
+          }
+        },
+        {
+          label: "Mostrar estoque e shiny nas abas",
+          type: "checkbox",
+          checked: cfg.hud.badges,
+          click: () => {
+            cfg.hud.badges = !cfg.hud.badges;
+            configStore.saveSoon();
+            pushState();
+          }
+        },
+        { type: "separator" },
+        {
+          label: "Gerar diagnóstico da HUD (calibração)",
+          click: () => generateHudDiagnostic().catch(() => sendToast("Falha ao gerar diagnóstico"))
+        },
+        {
+          label: "Limpar diário de shinies",
+          click: () => {
+            hudTracker.clearDiary();
+            pushCentral();
+            sendToast("Diário de shinies limpo");
+          }
+        }
+      ]
+    },
+    { type: "separator" },
+    {
       label: "Impedir o PC de dormir (Farm Noturno)",
       type: "checkbox",
       checked: cfg.preventSleep,
@@ -1692,6 +1909,42 @@ function registerIpc(appIcon) {
     return buildState();
   });
 
+  ipcMain.handle("pq:toggle-central", () => {
+    toggleCentral();
+    return buildState();
+  });
+  ipcMain.handle("pqc:get", () => buildCentralSnapshot());
+  ipcMain.handle("pqc:close", () => closeCentral());
+  ipcMain.handle("pqc:focus", (_ev, { slotId }) => {
+    closeCentral();
+    if (popoutWindows.has(slotId)) {
+      const pw = popoutWindows.get(slotId);
+      if (!pw.isDestroyed()) pw.focus();
+    } else {
+      setLayout("focus", slotId);
+    }
+  });
+  ipcMain.handle("pqc:copy", () => {
+    clipboard.writeText(formatReport(buildCentralSnapshot()));
+    sendToast("Resumo Quad copiado");
+    return true;
+  });
+  ipcMain.handle("pqc:set-hud", (_ev, patch) => {
+    const allowed = ["lowBalls", "lowPotions", "lowHours", "stallMinutes", "badges", "enabled"];
+    const merged = { ...cfg.hud };
+    for (const key of allowed) {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, key)) merged[key] = patch[key];
+    }
+    cfg.hud = sanitizeHud(merged);
+    configStore.saveSoon();
+    pushState();
+    return buildCentralSnapshot();
+  });
+  ipcMain.handle("pqc:clear-diary", () => {
+    hudTracker.clearDiary();
+    return buildCentralSnapshot();
+  });
+
   ipcMain.handle("pq:layout-menu", () => showLayoutMenu());
   ipcMain.handle("pq:profiles-menu", () => showProfilesMenu());
   ipcMain.handle("pq:vault-menu", () => showVaultGlobalMenu());
@@ -1881,6 +2134,8 @@ app.whenReady().then(() => {
   cfg = configStore.load();
   vault.load();
   eventLog.load();
+  hudTracker = new HudTracker({ dataDir: DATA_DIR, getConfig: () => cfg });
+  hudTracker.load();
   app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
 
   syncSleepBlocker();
@@ -1944,9 +2199,13 @@ app.whenReady().then(() => {
   topbarView.webContents.loadFile(path.join(__dirname, "..", "renderer", "topbar.html"));
 
   topbarView.webContents.on("before-input-event", (event, input) => {
-    if (input.type === "keyDown" && input.key === "F11") {
+    if (input.type !== "keyDown") return;
+    if (input.key === "F11") {
       event.preventDefault();
       toggleImmersiveF11();
+    } else if (input.alt && input.key.toLowerCase() === "s") {
+      event.preventDefault();
+      toggleCentral();
     }
   });
 
@@ -1992,6 +2251,11 @@ app.whenReady().then(() => {
     appIcon
   });
   watcherEngine.start();
+
+  hudTimer = setInterval(() => {
+    runHudCollector().catch(() => {});
+  }, 5000);
+  hudTimer.unref();
 
   powerMonitor.on("resume", () => {
     if (!cfg.wakeReload) return;
@@ -2096,6 +2360,8 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   if (watcherEngine) watcherEngine.stop();
   if (livenessMonitor) livenessMonitor.stop();
+  if (hudTimer) clearInterval(hudTimer);
+  if (hudTracker) hudTracker.flush();
 });
 
 app.on("before-quit", () => {

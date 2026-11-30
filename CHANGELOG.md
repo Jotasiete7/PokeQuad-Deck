@@ -2,6 +2,22 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.2.0] — 2026-11-30
+
+### Adicionado (Central Quad — 100% Leitura Passiva / Zero Macro)
+- **Painel `Central Quad` (`Alt + S` ou botão `Central` na barra)**:
+  - Visão unificada **Dark Obsidian** criada sob demanda (0 MB de RAM quando fechada) consolidando o somatório das 4 contas (Lucro Líquido/h, XP/h, Gold total nas carteiras, Abates/h, Placar Global de Shinies e Drops Raros) + 4 cartões comparativos lado a lado.
+  - Botão **Copiar resumo** que gera relatório formatado das 4 contas pronto para colar no Discord.
+- **Radar de Estoque & Cálculo de Autonomia (`hud.js`)**:
+  - Lê passivamente o estoque em uso no painel `Automações` (Pokébolas, Poções e Revives) e calcula em **quantas horas/minutos** cada item vai acabar com base no ritmo real de consumo.
+  - Alerta configurável por quantidade mínima ou horas restantes (destaque na aba + Windows Toast + Discord Webhook).
+- **Diário Automático de Shinies (`dados/shiny-diary.json`)**:
+  - Detecta o exato instante em que os contadores de `Shiny vistos` ou `capturados` sobem na janela `Sessão`, registrando data/hora, conta e mapa com alerta imediato.
+- **Detector de Hunt Parada**:
+  - Avisa caso o XP do treinador de uma conta aberta fique estagnado pelo tempo configurado (ex.: Pokémon desmaiado sem poção/revive).
+- **Micro-Badges ao vivo nas abas (`34px`)**:
+  - Exibe estoque resumido de bolas e placar de Shiny diretamente nas abas superiores, além de ferramenta de calibração (`⚙ → Central Quad → Gerar diagnóstico da HUD`).
+
 ## [1.1.0] — 2026-11-30
 
 ### Adicionado & Melhorado
