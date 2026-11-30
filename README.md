@@ -43,3 +43,35 @@ No Windows, execute `Criar-Atalho-Desktop.ps1` uma vez para gerar o atalho **Pok
 | `F11` | Modo Imersivo (100% tela cheia sem barra) |
 | `Ctrl + Shift + L` | Preencher login salvo da conta ativa |
 | `Ctrl + Alt + B` | **Boss Key** global (esconde tudo na bandeja e silencia áudio) |
+
+## Estrutura do Projeto
+
+```text
+PokeQuad-Deck/
+├── assets/                  # Ícones multi-resolução (.ico / .png)
+├── src/
+│   ├── main/
+│   │   ├── main.js          # Orquestrador Electron, geometria adaptativa, Popout e IPC
+│   │   ├── config.js        # Persistência sanitizada de configurações e perfis
+│   │   ├── liveness.js      # Detector de WebSocket morto via CDP Network
+│   │   ├── watchers.js      # Vigia de palavras em Isolated World + Discord Webhook
+│   │   ├── vault.js         # Cofre de credenciais criptografado via Windows DPAPI
+│   │   ├── events.js        # Log rotativo de eventos de madrugada
+│   │   └── icon.js          # Gerador de badge dinâmico de alerta na bandeja
+│   ├── preload/
+│   │   └── topbar.js        # Ponte IPC isolada (contextBridge)
+│   └── renderer/
+│       ├── topbar.html      # Barra superior minimalista Dark Obsidian (34px)
+│       ├── topbar.css       # Estilização sem bordas e animações sutis de alerta
+│       └── topbar.js        # Renderização incremental do DOM sem flicker
+├── Criar-Atalho-Desktop.ps1 # Gerador de atalho nativo do Windows (.lnk)
+├── iniciar.bat              # Inicializador rápido sem janela de terminal
+└── CHANGELOG.md             # Histórico detalhado de versões
+```
+
+## Segurança & Privacidade
+
+- **Zero Telemetria**: Nenhuma informação é enviada para servidores externos; as abas comunicam-se diretamente com `pokeidle.io` (e opcionalmente com o seu próprio Webhook do Discord, caso configurado).
+- **Sessões Blindadas**: Permissões de câmera, microfone e geolocalização são bloqueadas na raiz de cada sessão, e cliques em links externos abrem fora do aplicativo.
+- **Dados Locais Ignorados no Git**: Toda a pasta `dados/` (`Cookies`, `Local Storage`, `config.json`, `events.json` e `vault.json`) está protegida pelo `.gitignore`.
+
