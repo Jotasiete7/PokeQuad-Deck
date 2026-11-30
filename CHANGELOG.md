@@ -2,6 +2,19 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.1.0] — 2026-11-30
+
+### Adicionado & Melhorado
+- **Proteção Anti-Queda do Driver de Vídeo (`GpuGuard`)**:
+  - Flag `disable-gpu-process-crash-limit` impede que o Electron feche sozinho durante a madrugada caso o driver da placa de vídeo reinicie (ex.: monitor desligando em DisplayPort/HDMI ou TDR do Windows).
+  - Caso a GPU entre em loop severo de falhas (4 quedas em 2 minutos), o aplicativo reabre automaticamente em modo de renderização via software (`--no-gpu`) preservando o farm.
+- **Critério Inteligente de Crescimento no `GPU Clean` (`1.5x`)**:
+  - Só recicla o processo de vídeo se ele ultrapassar `1,8 GB` **e** tiver crescido pelo menos 50% acima do patamar estável medido após o aquecimento.
+- **Buffer Zero no Detector de WebSocket (`liveness.js`)**:
+  - `Network.enable` ajustado para `maxTotalBufferSize: 0` e `maxResourceBufferSize: 0`, monitorando quedas de socket com retenção literal de 0 bytes de pacotes na RAM.
+- **Exportador Nativo de Backup Leve (`.zip` sem caches em `backup.js`)**:
+  - Nova opção em `⚙ → Exportar Backup Leve (.zip sem caches)...` que sincroniza os cookies na hora e gera um `.zip` compacto das 4 sessões, perfis e cofre ignorando automaticamente pastas pesadas de cache (`Cache`, `Code Cache`, `GPUCache`, `ShaderCache`, etc.).
+
 ## [1.0.0] — 2026-11-29
 
 ### Adicionado

@@ -117,8 +117,9 @@ class LivenessMonitor {
         state.wc.debugger.attach("1.3");
       }
       state.attached = true;
+      // Buffer 0 bytes (inspirado no IdleDeck 1.8.14): recebe os eventos sem reter corpos de rede na RAM
       state.wc.debugger
-        .sendCommand("Network.enable", { maxTotalBufferSize: 65536, maxResourceBufferSize: 32768 })
+        .sendCommand("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 })
         .catch(() => {});
     } catch {
       state.attached = false;

@@ -57,6 +57,7 @@ PokeQuad-Deck/
 │   │   ├── watchers.js      # Vigia de palavras em Isolated World + Discord Webhook
 │   │   ├── vault.js         # Cofre de credenciais criptografado via Windows DPAPI
 │   │   ├── events.js        # Log rotativo de eventos de madrugada
+│   │   ├── backup.js        # Exportador .zip nativo de sessões ignorando pastas de cache
 │   │   └── icon.js          # Gerador de badge dinâmico de alerta na bandeja
 │   ├── preload/
 │   │   └── topbar.js        # Ponte IPC isolada (contextBridge)

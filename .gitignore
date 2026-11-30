@@ -6,4 +6,5 @@ dados/
 dados-smoke/
 *.log
 *.lnk
+*.zip
 

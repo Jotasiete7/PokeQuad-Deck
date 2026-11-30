@@ -9,6 +9,7 @@ const {
   WebContentsView,
   Tray,
   Menu,
+  dialog,
   ipcMain,
   session,
   shell,
@@ -23,6 +24,7 @@ const { WatcherEngine } = require("./watchers");
 const { CredentialVault } = require("./vault");
 const { LivenessMonitor } = require("./liveness");
 const { EventLogger } = require("./events");
+const { createLightBackupZip } = require("./backup");
 
 // ============================================================================
 // 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
@@ -40,8 +42,14 @@ app.setPath("logs", path.join(DATA_DIR, "logs"));
 app.setPath("crashDumps", path.join(DATA_DIR, "crashes"));
 
 // ============================================================================
-// 2. OTIMIZAÇÕES DE RAM / CHROMIUM / V8 (Heap seguro em 256 MB — Bug #1)
+// 2. OTIMIZAÇÕES DE RAM / CHROMIUM / V8 & PROTEÇÃO DE GPU (v1.1)
 // ============================================================================
+const NO_GPU_FALLBACK = process.argv.includes("--no-gpu");
+if (NO_GPU_FALLBACK) {
+  app.disableHardwareAcceleration();
+}
+// Impede que o Electron encerre o app inteiro se o driver de vídeo piscar na madrugada
+app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256 --optimize-for-size --expose-gc");
 app.commandLine.appendSwitch("disk-cache-size", String(24 * 1024 * 1024));
 app.commandLine.appendSwitch("media-cache-size", String(2 * 1024 * 1024));
@@ -79,10 +87,14 @@ if (!IS_SMOKE && !app.requestSingleInstanceLock()) {
 const TOPBAR_HEIGHT = 34;
 const GAP = 1;
 const GPU_CLEAN_LIMIT_MB = 1800;
+const GPU_CLEAN_GROWTH = 1.5;
 const GPU_CLEAN_GAP_MS = 2 * 60 * 60 * 1000; // Máx 1x a cada 2h
+const GPU_LOOP_WINDOW_MS = 2 * 60 * 1000;
+const GPU_LOOP_MAX = 4;
 const CRASH_WINDOW_MS = 10 * 60 * 1000;
 const CRASH_MAX_COUNT = 3;
 
+const appStartedAt = Date.now();
 const configStore = new ConfigStore(DATA_DIR);
 const vault = new CredentialVault(DATA_DIR);
 const eventLog = new EventLogger(DATA_DIR);
@@ -104,7 +116,10 @@ let activeSlotId = 1;
 let psBlockerId = null;
 let ramMb = 0;
 let gpuMb = 0;
+let gpuBaseMb = 0;
 let lastGpuCleanAt = 0;
+let expectingGpuClean = false;
+let gpuCrashTimes = [];
 let metricsTimer = null;
 let autoTrimTimer = null;
 let ramGuardTimer = null;
@@ -209,19 +224,29 @@ function computeRamMb() {
 }
 
 function checkGpuClean() {
+  if (NO_GPU_FALLBACK || gpuMb <= 0) return;
   const now = Date.now();
+
+  // Registra consumo base da GPU após 20 minutos de aquecimento estável
+  if (!gpuBaseMb && now - appStartedAt >= 20 * 60 * 1000) {
+    gpuBaseMb = Math.max(1, gpuMb);
+  }
+
   if (gpuMb < GPU_CLEAN_LIMIT_MB) return;
+  if (gpuBaseMb && gpuMb < gpuBaseMb * GPU_CLEAN_GROWTH) return;
   if (lastGpuCleanAt && now - lastGpuCleanAt < GPU_CLEAN_GAP_MS) return;
 
   const gpuMetric = app.getAppMetrics().find((m) => m.type === "GPU");
   if (!gpuMetric || !gpuMetric.pid) return;
 
   try {
+    expectingGpuClean = true;
     process.kill(gpuMetric.pid);
     lastGpuCleanAt = now;
+    gpuBaseMb = 0;
     eventLog.add("gpu", `Processo GPU reciclado automaticamente (${gpuMb} MB)`);
   } catch {
-    // Ignora se já reiniciou
+    expectingGpuClean = false;
   }
 }
 
@@ -1418,6 +1443,31 @@ function showSettingsMenu() {
       }))
     },
     {
+      label: "Exportar Backup Leve (.zip sem caches)...",
+      click: async () => {
+        try {
+          configStore.flush();
+          eventLog.flush();
+          for (const s of cfg.slots) {
+            const ses = session.fromPartition(`persist:poke-slot-${s.id}`, { cache: true });
+            await ses.cookies.flushStore().catch(() => {});
+          }
+          const today = new Date().toISOString().slice(0, 10);
+          const { canceled, filePath } = await dialog.showSaveDialog(win, {
+            title: "Salvar Backup Leve das Contas (sem pastas de cache)",
+            defaultPath: path.join(ROOT_DIR, `PokeQuad-Backup-${today}.zip`),
+            filters: [{ name: "Arquivo ZIP", extensions: ["zip"] }]
+          });
+          if (canceled || !filePath) return;
+          const res = createLightBackupZip(DATA_DIR, filePath);
+          eventLog.add("backup", `Backup exportado (${res.sizeMb} MB, ${res.filesCount} arquivos)`);
+          sendToast(`Backup salvo: ${res.sizeMb} MB`);
+        } catch {
+          sendToast("Erro ao gerar backup");
+        }
+      }
+    },
+    {
       label: "Abrir pasta de dados locais (D:\\)",
       click: () => shell.openPath(DATA_DIR)
     },
@@ -1797,6 +1847,30 @@ function registerIpc(appIcon) {
 
 app.on("second-instance", () => {
   showFromTray();
+});
+
+// Monitora quedas do processo de vídeo (GPU); se entrar em loop de falha de driver, reabre via software
+app.on("child-process-gone", (_ev, details) => {
+  if (!details || details.type !== "GPU") return;
+  if (expectingGpuClean) {
+    expectingGpuClean = false;
+    return;
+  }
+
+  const now = Date.now();
+  gpuCrashTimes = gpuCrashTimes.filter((t) => now - t < GPU_LOOP_WINDOW_MS);
+  gpuCrashTimes.push(now);
+  eventLog.add("gpu", `Driver de vídeo (GPU) reiniciou sozinho (${details.reason || "queda"})`);
+
+  if (!NO_GPU_FALLBACK && gpuCrashTimes.length >= GPU_LOOP_MAX && !isQuitting) {
+    eventLog.add("gpu", "GPU falhou repetidas vezes — reabrindo sem aceleração de vídeo (--no-gpu)");
+    configStore.flush();
+    eventLog.flush();
+    const cleanArgs = process.argv.slice(1).filter((a) => a !== "--no-gpu");
+    app.relaunch({ args: [...cleanArgs, "--no-gpu"] });
+    isQuitting = true;
+    app.exit(0);
+  }
 });
 
 app.whenReady().then(() => {
