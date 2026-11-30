@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exePath    = Join-Path $projectDir 'node_modules\electron\dist\electron.exe'
-$iconPath   = Join-Path $projectDir 'assets\pokequad.ico'
+$iconPath   = Join-Path $projectDir 'assets\pokequad-app.ico'
 
 $desktopDir = [Environment]::GetFolderPath('Desktop')
 $shortcuts  = @(
@@ -20,3 +20,4 @@ foreach ($lnkPath in $shortcuts) {
   $sc.Save()
   Write-Host "Atalho criado: $lnkPath"
 }
+
