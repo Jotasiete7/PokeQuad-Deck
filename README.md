@@ -1,22 +1,45 @@
 # PokeQuad Deck
 
-Launcher ultra-leve 100% autoral feito sob medida para rodar até **4 contas simultâneas de Poke Idle World (`https://pokeidle.io/app`)** com sessões isoladas e consumo mínimo de RAM/GPU.
+Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do zero em Electron para rodar de **1 a 4 contas simultâneas de Poke Idle World (`https://pokeidle.io/app`)** com sessões isoladas, baixíssimo uso de RAM/GPU e recursos avançados de estabilidade para farm contínuo.
 
-## Diferenciais de Performance & Privacidade
+![PokeQuad Icon](assets/pokequad.png)
 
-- **Arquitetura Direta (`BaseWindow` + 4 `WebContentsView`)**: Sem janelas `offscreen` duplicadas nem cópia extra de texturas — o próprio compositor do Chromium renderiza os 4 quadrantes num único passe.
-- **Teto de Memória V8 (`--max-old-space-size=192`)**: Evita que abas abertas por muitas horas inflem o consumo de RAM, além de desligar o `SpareRenderer` e o `BackForwardCache` do Chromium.
-- **Modo Eco Inteligente**: Mantém os loops JavaScript das 4 contas rodando 100% sem atraso em segundo plano (`backgroundThrottling: false`), mas reduz a renderização gráfica para `12/4 FPS` (e `1 FPS` quando oculto na bandeja do Windows).
-- **Pausa Real por Conta (`⏻`)**: Se quiser jogar só com 2 ou 3 contas num momento, desligar o slot encerra o processo daquela aba e devolve 100% da RAM dela ao sistema.
-- **100% Portátil em `D:\`**: Todos os logins, cookies (`persist:poke-slot-1..4`), cache e `config.json` ficam isolados dentro da pasta `./dados/` (ignorada no `.gitignore`), sem sujar o drive `C:`.
+## Principais Recursos
 
-## Como Usar
+- **Arquitetura Direta (`BaseWindow` + `WebContentsView`)**: Sem janelas *offscreen* duplicadas — composição nativa em passe único de GPU, bloqueio de trackers externos e desativação de *Site-per-Process* em subframes (~400 MB mais leve).
+- **Grade Adaptativa (1 a 4 Contas) & Layouts**:
+  - **Grade (`Alt+0`)**: Adapta-se automaticamente sem espaços vazios para `Solo (1)`, `Lado a Lado / Empilhado (2)`, `Trio (3)` ou `2×2 (4)`.
+  - **Principal + Alts (`Alt+M` / `Alt+Shift+1..4`)**: Palco grande à esquerda (`60%`, `68%` ou `75%`) + demais contas empilhadas na coluna direita.
+  - **Colunas**: Visão lado a lado ideal para monitores Ultrawide.
+  - **Foco (`Alt+1..4`)** & **Tela Cheia Imersiva (`F11`)**: Oculta até os `34px` da barra superior.
+  - **Popout para 2º Monitor**: Destaca qualquer conta em janela independente movendo a própria view aberta (0 MB extra de RAM).
+- **Estabilidade para Farm 24/7**:
+  - **Detector de WebSocket Morto (`liveness.js`)**: Monitora tráfego via CDP e reconecta automaticamente caso o socket do servidor caia silenciosamente.
+  - **Wake-up Guard & Prevenção de Suspensão**: Mantém o farm ativo de madrugada e reconecta as abas ao voltar de hibernação.
+  - **Modo Eco Inteligente + Bandeja (`1 FPS`)**: Reduz a taxa de quadros gráfica mantendo os loops JS 100% ativos em segundo plano.
+  - **Histórico de Eventos**: Registra alertas, quedas e reconexões ocorridas durante a madrugada.
+- **Vigia de Palavras (`Watchers`) & Alertas**:
+  - Monitora palavras visíveis na tela (ex.: `Shiny`, `Boss`, `Desconectado`) sem automação/macros, disparando destaque na aba, alerta na bandeja, Notificação do Windows e **Webhook do Discord** opcional.
+- **Cofre Local de Senhas (`Windows DPAPI`)**:
+  - Salva e criptografa logins localmente via `safeStorage` do Windows, permitindo preenchimento rápido com **`Ctrl + Shift + L`** ou em todas as contas de uma vez pelo ícone de Chave.
+- **100% Portátil**: Sessões, cookies, configurações e cofre ficam restritos à pasta local `./dados/` (ignorada pelo `.gitignore`).
 
-- **Duplo clique** em `iniciar.bat` (abre direto sem deixar janela preta de terminal aberta); ou
-- Via terminal na pasta do projeto: `npm.cmd start`
+## Como Executar
+
+```bash
+npm install
+npm start
+```
+
+No Windows, execute `Criar-Atalho-Desktop.ps1` uma vez para gerar o atalho **PokeQuad Deck** na Área de Trabalho (ou abra via `iniciar.bat`).
 
 ## Atalhos Rápidos
 
-- `Alt + 0`: Grade **2×2** (4 contas visíveis lado a lado)
-- `Alt + 1` a `Alt + 4`: Foca a respectiva conta em **tela cheia** (as outras 3 continuam farmando normalmente em segundo plano)
-- **Duplo clique no nome da conta**: Renomeia a conta (ex.: `Main`, `Alt 1`, `Alt 2`, `Alt 3`)
+| Atalho | Ação |
+| :--- | :--- |
+| `Alt + 0` | Grade Adaptativa (1 a 4 contas) |
+| `Alt + 1..4` | Focar conta em tela cheia |
+| `Alt + M` / `Alt + Shift + 1..4` | Layout Principal + Alts na lateral |
+| `F11` | Modo Imersivo (100% tela cheia sem barra) |
+| `Ctrl + Shift + L` | Preencher login salvo da conta ativa |
+| `Ctrl + Alt + B` | **Boss Key** global (esconde tudo na bandeja e silencia áudio) |
