@@ -2,14 +2,15 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline';" />
   <title>PokeQuad</title>
   <link rel="stylesheet" href="topbar.css" />
 </head>
 <body>
   <header class="bar">
-    <!-- Left: Layout Switcher + Profiles + Clean Ghost Account Tabs -->
+    <!-- Left: Brand Mark + Layout Switcher + Profiles + Clean Ghost Account Tabs -->
     <div class="left no-drag">
+      <img src="../../assets/pokequad.png" width="16" height="16" alt="" class="brand-mark" />
       <div class="split-pill">
         <button id="btn-layout" class="ghost-btn view-btn active" title="Alternar Grade / Principal+Alts (F11 = Tela Cheia Sem Barra)">
           <svg id="layout-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
