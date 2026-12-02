@@ -1,5 +1,7 @@
-# Dependências
+# Dependências e builds locais (.exe vai para Releases do GitHub)
 node_modules/
+dist/
+.cache-builder/
 
 # Dados locais, sessões, cookies, cofre DPAPI e logins das 4 contas (NUNCA subir pro Git)
 dados/

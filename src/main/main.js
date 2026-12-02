@@ -29,9 +29,12 @@ const { HudTracker, HUD_SCRIPT, HUD_DIAG_SCRIPT, formatReport } = require("./hud
 const { sanitizeHud } = require("./config");
 
 // ============================================================================
-// 1. DIRETÓRIO PORTÁTIL EM D:\ (Zero arquivos salvos no drive C:)
+// 1. DIRETÓRIO PORTÁTIL (Ao lado do .exe quando empacotado, ou raiz no modo dev)
 // ============================================================================
-const ROOT_DIR = path.resolve(__dirname, "..", "..");
+const APP_ROOT = path.resolve(__dirname, "..", "..");
+const ROOT_DIR =
+  process.env.PORTABLE_EXECUTABLE_DIR ||
+  (app.isPackaged ? path.dirname(process.execPath) : APP_ROOT);
 const IS_SMOKE = process.argv.includes("--smoke-test");
 const DATA_DIR = IS_SMOKE
   ? path.join(ROOT_DIR, "dados-smoke")
@@ -1859,7 +1862,7 @@ function hideToTray() {
 }
 
 function setupTray() {
-  const pngPath = path.join(ROOT_DIR, "assets", "pokequad.png");
+  const pngPath = path.join(APP_ROOT, "assets", "pokequad.png");
   const pair = createTrayPair(pngPath);
   trayNormalImg = pair.normal;
   trayAlertImg = pair.alert;
@@ -2120,7 +2123,8 @@ app.on("child-process-gone", (_ev, details) => {
     configStore.flush();
     eventLog.flush();
     const cleanArgs = process.argv.slice(1).filter((a) => a !== "--no-gpu");
-    app.relaunch({ args: [...cleanArgs, "--no-gpu"] });
+    const execPath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.relaunch({ execPath, args: [...cleanArgs, "--no-gpu"] });
     isQuitting = true;
     app.exit(0);
   }
@@ -2140,7 +2144,7 @@ app.whenReady().then(() => {
 
   syncSleepBlocker();
 
-  const icoPath = path.join(ROOT_DIR, "assets", "pokequad.ico");
+  const icoPath = path.join(APP_ROOT, "assets", "pokequad.ico");
   const appIcon = fs.existsSync(icoPath) ? icoPath : createAppIcon(64);
   registerIpc(appIcon);
 

@@ -34,14 +34,23 @@ Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do ze
 
 ---
 
-## Como Executar
+## Como Baixar e Usar
+
+### Opção 1 — Executável Pronto (`.exe` Portátil · Recomendado)
+Não precisa instalar Node.js nem rodar comandos:
+1. Vá na aba [**Releases**](https://github.com/Jotasiete7/PokeQuad-Deck/releases/latest) e baixe o arquivo **`PokeQuad-Deck-Portable.exe`** (~80 MB).
+2. Coloque o `.exe` em uma pasta dedicada (ex.: `D:\Jogos\PokeQuad\`) e dê **duplo clique**.
+3. Ele criará automaticamente a pasta `./dados/` ao lado do `.exe` para guardar seus logins e configurações localmente.
+
+### Opção 2 — Rodar pelo Código-Fonte (Desenvolvimento)
+Caso baixe o código-fonte (`git clone` ou `Source code .zip`), é necessário instalar o [Node.js](https://nodejs.org/) e baixar o motor do Electron antes de abrir:
 
 ```bash
 npm install
 npm start
 ```
 
-No Windows, execute `Criar-Atalho-Desktop.ps1` uma vez para criar o atalho **PokeQuad Deck** com ícone próprio na Área de Trabalho (ou inicie via `iniciar.bat`).
+No modo código-fonte no Windows, execute `Criar-Atalho-Desktop.ps1` para gerar o atalho na Área de Trabalho ou clique em `iniciar.bat` (para gerar um novo `.exe` portátil, rode `npm run build:exe`).
 
 ## Atalhos Rápidos
 

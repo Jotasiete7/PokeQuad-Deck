@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.2.1] — 2026-12-02
+
+### Adicionado
+- **Executável Único Portátil (`PokeQuad-Deck-Portable.exe` — ~80 MB)**:
+  - Empacotamento standalone via `electron-builder` com ícone oficial e integridade ASAR embutidos — roda direto com duplo clique em qualquer Windows 64-bit sem precisar instalar Node.js.
+  - Suporte automático a `PORTABLE_EXECUTABLE_DIR`: cria e mantém a pasta `./dados/` exatamente ao lado de onde o `.exe` estiver salvo.
+- **Auto-verificação no `iniciar.bat`**: Detecta caso alguém baixe apenas o código-fonte sem `node_modules`, instalando via `npm` automaticamente se disponível ou orientando o download do `.exe` pronto na aba Releases.
+
 ## [1.2.0] — 2026-11-30
 
 ### Adicionado (Central Quad — 100% Leitura Passiva / Zero Macro)
