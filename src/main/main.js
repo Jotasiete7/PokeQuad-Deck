@@ -2,6 +2,7 @@
 
 const path = require("node:path");
 const fs = require("node:fs");
+const os = require("node:os");
 const crypto = require("node:crypto");
 const {
   app,
@@ -47,18 +48,27 @@ app.setPath("logs", path.join(DATA_DIR, "logs"));
 app.setPath("crashDumps", path.join(DATA_DIR, "crashes"));
 
 // ============================================================================
-// 2. OTIMIZAÇÕES DE RAM / CHROMIUM / V8 & PROTEÇÃO DE GPU (v1.1)
+// 2. OTIMIZAÇÕES DE RAM / CHROMIUM / V8 & PROTEÇÃO DE GPU (v1.2.2 — 32/64-bit)
 // ============================================================================
+const TOTAL_SYS_RAM_MB = Math.round(os.totalmem() / (1024 * 1024));
+const IS_LOW_RAM_HOST = process.arch === "ia32" || TOTAL_SYS_RAM_MB <= 4608;
+const V8_MAX_OLD_SPACE_MB = IS_LOW_RAM_HOST ? 192 : 256;
+const DISK_CACHE_BYTES = (IS_LOW_RAM_HOST ? 12 : 24) * 1024 * 1024;
+const GPU_PROG_CACHE_KB = IS_LOW_RAM_HOST ? "1024" : "2048";
+
 const NO_GPU_FALLBACK = process.argv.includes("--no-gpu");
 if (NO_GPU_FALLBACK) {
   app.disableHardwareAcceleration();
 }
 // Impede que o Electron encerre o app inteiro se o driver de vídeo piscar na madrugada
 app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
-app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256 --optimize-for-size --expose-gc");
-app.commandLine.appendSwitch("disk-cache-size", String(24 * 1024 * 1024));
+app.commandLine.appendSwitch(
+  "js-flags",
+  `--max-old-space-size=${V8_MAX_OLD_SPACE_MB} --optimize-for-size --expose-gc`
+);
+app.commandLine.appendSwitch("disk-cache-size", String(DISK_CACHE_BYTES));
 app.commandLine.appendSwitch("media-cache-size", String(2 * 1024 * 1024));
-app.commandLine.appendSwitch("gpu-program-cache-size-kb", "2048");
+app.commandLine.appendSwitch("gpu-program-cache-size-kb", GPU_PROG_CACHE_KB);
 app.commandLine.appendSwitch("renderer-process-limit", "5");
 app.commandLine.appendSwitch("disable-site-isolation-trials");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -91,9 +101,9 @@ if (!IS_SMOKE && !app.requestSingleInstanceLock()) {
 
 const TOPBAR_HEIGHT = 34;
 const GAP = 1;
-const GPU_CLEAN_LIMIT_MB = 1800;
+const GPU_CLEAN_LIMIT_MB = IS_LOW_RAM_HOST ? 750 : 1800;
 const GPU_CLEAN_GROWTH = 1.5;
-const GPU_CLEAN_GAP_MS = 2 * 60 * 60 * 1000; // Máx 1x a cada 2h
+const GPU_CLEAN_GAP_MS = IS_LOW_RAM_HOST ? 45 * 60 * 1000 : 2 * 60 * 60 * 1000;
 const GPU_LOOP_WINDOW_MS = 2 * 60 * 1000;
 const GPU_LOOP_MAX = 4;
 const CRASH_WINDOW_MS = 10 * 60 * 1000;

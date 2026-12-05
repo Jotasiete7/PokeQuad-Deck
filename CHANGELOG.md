@@ -2,6 +2,15 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.2.2] — 2026-12-04
+
+### Adicionado & Otimizado
+- **Versão Portátil 32-bit (`PokeQuad-Deck-32bits-Portable.exe` — Windows x86 / `ia32`)**:
+  - Novo script `npm run build:exe32` (e `npm run build:all`) gerando executável standalone compatível com instalações legadas do Windows 10/8.1 de 32 bits em notebooks antigos dedicados a farm 24/7, sem alterar o build principal de 64 bits (`PokeQuad-Deck-Portable.exe`).
+- **Auto-Tuning Inteligente para PCs Low-RAM (`≤ 4 GB` ou `32-bit`)**:
+  - Detecção automática via `os.totalmem()` e `process.arch`: em máquinas de até 4 GB de RAM ou arquitetura `ia32`, reduz preventivamente o heap V8 por slot (`192 MB`), os caches de disco/shaders (`12 MB` / `1 MB`) e o gatilho do `GPU Clean` (`750 MB` com janela de `45 min`), evitando atingir o limite de endereçamento de 2 GB do Windows 32-bit com 4 contas abertas.
+  - Em computadores modernos (`> 4 GB` / `64-bit`), preserva integralmente os tetos originais (`256 MB` V8 / `1800 MB` GPU Clean).
+
 ## [1.2.1] — 2026-12-02
 
 ### Adicionado

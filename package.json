@@ -1,14 +1,16 @@
 {
   "name": "pokequad-deck",
   "productName": "PokeQuad Deck",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Launcher ultra-leve multi-conta (1 a 4 slots isolados) sob medida para Poke Idle World",
   "author": "Jotasiete7",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "build:exe": "electron-builder --win portable"
+    "build:exe": "electron-builder --win portable --x64",
+    "build:exe32": "electron-builder --win portable --ia32 -c.portable.artifactName=PokeQuad-Deck-32bits-Portable.exe",
+    "build:all": "npm run build:exe && npm run build:exe32"
   },
   "build": {
     "appId": "com.pokequad.deck",

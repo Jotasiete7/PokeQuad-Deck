@@ -4,7 +4,7 @@ Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do ze
 
 ![PokeQuad Icon](assets/pokequad.png)
 
-> **Versão atual:** `v1.2.0` — 100% leitura passiva (*Zero Macro / Zero Automação de Cliques*), respeitando integralmente as regras do jogo.
+> **Versão atual:** `v1.2.2` — 100% leitura passiva (*Zero Macro / Zero Automação de Cliques*), respeitando integralmente as regras do jogo.
 
 ---
 
@@ -38,7 +38,9 @@ Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do ze
 
 ### Opção 1 — Executável Pronto (`.exe` Portátil · Recomendado)
 Não precisa instalar Node.js nem rodar comandos:
-1. Vá na aba [**Releases**](https://github.com/Jotasiete7/PokeQuad-Deck/releases/latest) e baixe o arquivo **`PokeQuad-Deck-Portable.exe`** (~80 MB).
+1. Vá na aba [**Releases**](https://github.com/Jotasiete7/PokeQuad-Deck/releases/latest) e baixe o executável compatível com o seu Windows:
+   - **`PokeQuad-Deck-Portable.exe`** — para Windows **64 bits** (padrão).
+   - **`PokeQuad-Deck-32bits-Portable.exe`** — para notebooks/PCs antigos com Windows **32 bits (`x86`)** ou até 4 GB de RAM (com ajuste automático Low-RAM).
 2. Coloque o `.exe` em uma pasta dedicada (ex.: `D:\Jogos\PokeQuad\`) e dê **duplo clique**.
 3. Ele criará automaticamente a pasta `./dados/` ao lado do `.exe` para guardar seus logins e configurações localmente.
 
@@ -50,7 +52,7 @@ npm install
 npm start
 ```
 
-No modo código-fonte no Windows, execute `Criar-Atalho-Desktop.ps1` para gerar o atalho na Área de Trabalho ou clique em `iniciar.bat` (para gerar um novo `.exe` portátil, rode `npm run build:exe`).
+No modo código-fonte no Windows, execute `Criar-Atalho-Desktop.ps1` para gerar o atalho na Área de Trabalho ou clique em `iniciar.bat` (para gerar os `.exe` portáteis, rode `npm run build:exe` para 64 bits, `npm run build:exe32` para 32 bits ou `npm run build:all`).
 
 ## Atalhos Rápidos
 
@@ -104,7 +106,7 @@ PokeQuad-Deck/
 │       └── central.js       # Renderização dos cards comparativos e controles de alerta
 ├── Criar-Atalho-Desktop.ps1 # Gerador de atalho nativo do Windows (.lnk)
 ├── iniciar.bat              # Inicializador rápido sem janela de terminal
-└── CHANGELOG.md             # Histórico detalhado de versões (v1.0.0 → v1.2.0)
+└── CHANGELOG.md             # Histórico detalhado de versões (v1.0.0 → v1.2.2)
 ```
 
 ## Segurança & Privacidade
