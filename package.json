@@ -1,7 +1,7 @@
 {
   "name": "pokequad-deck",
   "productName": "PokeQuad Deck",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Launcher ultra-leve multi-conta (1 a 4 slots isolados) sob medida para Poke Idle World",
   "author": "Jotasiete7",
   "main": "src/main/main.js",

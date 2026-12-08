@@ -2080,7 +2080,40 @@ function registerIpc(appIcon) {
   });
 
   ipcMain.handle("pq:trim-ram", async () => {
-    await trimMemory({ clearDiskCache: false });
+    const beforeMb = computeRamMb();
+    await trimMemory({ clearDiskCache: true });
+
+    let recycledCount = 0;
+    for (const s of cfg.slots) {
+      if (!s.enabled) continue;
+      const entry = slotViews.get(s.id);
+      if (!entry || entry.status !== "online" || entry.view.webContents.isDestroyed()) continue;
+      if (entry.ramMb >= 320 && !(await isLoginFormVisible(entry.view.webContents))) {
+        entry.startedAt = Date.now();
+        entry.checkLoginAfterReload = true;
+        entry.view.webContents.reload();
+        recycledCount++;
+      }
+    }
+
+    if (!NO_GPU_FALLBACK && gpuMb >= 600) {
+      const gpuMetric = app.getAppMetrics().find((m) => m.type === "GPU");
+      if (gpuMetric && gpuMetric.pid) {
+        try {
+          expectingGpuClean = true;
+          process.kill(gpuMetric.pid);
+          lastGpuCleanAt = Date.now();
+          gpuBaseMb = 0;
+        } catch {
+          expectingGpuClean = false;
+        }
+      }
+    }
+
+    const afterMb = computeRamMb();
+    const extra = recycledCount > 0 ? ` (${recycledCount} aba(s) reciclada(s))` : "";
+    eventLog.add("ram", `Limpeza manual de RAM: ${beforeMb} MB -> ${afterMb} MB${extra}`);
+    sendToast(`Limpeza RAM: ${beforeMb} MB → ${afterMb} MB${extra}`);
     return buildState();
   });
 

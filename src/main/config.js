@@ -170,7 +170,7 @@ class ConfigStore {
       wakeReload: src.wakeReload !== false,
       bossKeyEnabled: src.bossKeyEnabled !== false,
       autoTrimMinutes: [0, 10, 15, 30].includes(autoTrim) ? autoTrim : 15,
-      autoReloadMb: [0, 350, 450].includes(autoReloadMb) ? autoReloadMb : 0,
+      autoReloadMb: [0, 350, 450].includes(autoReloadMb) ? autoReloadMb : 450,
       hud: sanitizeHud(src.hud),
       watchersEnabled: src.watchersEnabled !== false,
       notifyWindows: src.notifyWindows !== false,

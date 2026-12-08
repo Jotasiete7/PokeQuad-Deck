@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.2.3] — 2026-12-08
+
+### Melhorado
+- **Botão de Limpeza Profunda de RAM (`#btn-ram` na barra superior)**:
+  - Ao clicar no medidor de RAM no topo, agora limpa o cache de disco, recarrega automaticamente qualquer aba acima de `320 MB` (sem afetar telas de login) e recicla o processo de GPU se estiver acima de `600 MB`, exibindo o antes/depois em MB.
+- **RAM Guard ativado por padrão (`450 MB`)**:
+  - Contas ociosas que passarem de `450 MB` passam a ser recicladas automaticamente sem precisar fechar e reabrir o PokeQuad Deck (ainda configurável em `⚙` entre `Desligado`, `350 MB` e `450 MB`).
+
 ## [1.2.2] — 2026-12-04
 
 ### Adicionado & Otimizado
