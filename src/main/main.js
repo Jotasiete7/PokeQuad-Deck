@@ -152,8 +152,8 @@ const popoutWindows = new Map();
 /** @type {Map<number, string>} */
 const slotAlerts = new Map();
 
-const ALLOWED_NAV_HOSTS = /(^|\.)(pokeidle\.io|cloudflare\.com|challenges\.cloudflare\.com|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
-const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
+const ALLOWED_NAV_HOSTS = /(^|\.)(pokeidle\.io|cloudflare\.com|challenges\.cloudflare\.com|google\.com|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
+const OAUTH_HOSTS = /(^|\.)(pokeidle\.io|google\.com|accounts\.google\.com|discord\.com|steamcommunity\.com|appleid\.apple\.com|facebook\.com)$/i;
 const SAFE_PERMISSIONS = new Set(["fullscreen", "clipboard-sanitized-write"]);
 const TRACKER_URLS = [
   "*://*.googletagmanager.com/*",
@@ -748,6 +748,15 @@ function handleHudEvents(slot, events) {
     } else if (ev.type === "restocked") {
       const current = slotAlerts.get(slot.id) || "";
       if (/baixas/.test(current)) clearSlotAlert(slot.id);
+    } else if (ev.type === "cap-full") {
+      eventLog.add("estoque", `${slot.name}: ${ev.text}`);
+      raiseSlotAlert(slot.id, ev.text);
+      watcherEngine.notifyCustom({
+        slotId: slot.id,
+        title: `PokeQuad · ${slot.name}`,
+        body: ev.text,
+        discord: `📦 **${slot.name}** — ${ev.text}`
+      });
     } else if (ev.type === "stall") {
       eventLog.add("hunt", `${slot.name}: ${ev.text}`);
       raiseSlotAlert(slot.id, ev.text);

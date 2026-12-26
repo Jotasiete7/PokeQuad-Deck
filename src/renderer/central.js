@@ -97,11 +97,16 @@ function stockLine(title, items, total, hours, low) {
 function renderTotals(t) {
   const box = $("totals");
   const noSession = t.sessionsOpen === 0;
-  const hint = noSession ? "abra a janela Sessão no jogo" : `${t.sessionsOpen} sessão(ões) lidas`;
+  const hint = noSession ? "abra Sessão ou desligue a cena" : `${t.sessionsOpen} conta(s) com placar`;
+  const extraCurrencies = [];
+  if (has(t.walletDiamonds) && t.walletDiamonds > 0) extraCurrencies.push(`${fmtInt(t.walletDiamonds)} diam.`);
+  if (has(t.walletGems) && t.walletGems > 0) extraCurrencies.push(`${fmtInt(t.walletGems)} gemas`);
+  const walletSub = extraCurrencies.length ? extraCurrencies.join(" · ") : `${t.reporting} conta(s) lendo`;
+
   box.replaceChildren(
     tile("Lucro líquido", fmt(t.profit), has(t.profitRate) ? `${fmt(t.profitRate)}/h` : hint, has(t.profit) ? (t.profit >= 0 ? "pos" : "neg") : ""),
     tile("XP treinador /h", fmt(t.xpRate), hint),
-    tile("Gold nas carteiras", fmt(t.walletGold), `${t.reporting} conta(s) lendo`),
+    tile("Ouro nas carteiras", fmt(t.walletGold), walletSub),
     tile("Shiny", `${t.shinySeen} / ${t.shinyCaught}`, "vistos / capturados", t.shinySeen > 0 ? "gold" : ""),
     tile("Abates /h", fmt(t.killsRate), has(t.kills) ? `${fmtInt(t.kills)} na sessão` : hint),
     tile(
@@ -150,9 +155,14 @@ function renderCard(s) {
 
   const chips = el("div", "chips");
   if (sm && sm.stalled) chips.append(el("span", "chip bad", "Hunt parada"));
+  if (sm && sm.capStatus === "full") chips.append(el("span", "chip bad", "Depot/Coleção cheio"));
+  else if (sm && sm.capStatus === "near") chips.append(el("span", "chip warn", "Limite Pokémon perto"));
   if (sm && sm.lowBalls) chips.append(el("span", "chip warn", "Pokébolas baixas"));
   if (sm && sm.lowPotions) chips.append(el("span", "chip warn", "Poções baixas"));
-  if (sm && !sm.stalled && !sm.lowBalls && !sm.lowPotions) chips.append(el("span", "chip ok", "Caçando"));
+  if (sm && !sm.stalled && sm.capStatus !== "full" && !sm.lowBalls && !sm.lowPotions) {
+    chips.append(el("span", "chip ok", "Caçando"));
+  }
+  if (d.ecoSceneOff) chips.append(el("span", "chip", "Cena OFF"));
   if (d.session && has(d.session.xpBoostPct)) {
     chips.append(el("span", "chip", `XP +${String(d.session.xpBoostPct).replace(".", ",")}%`));
   }
@@ -183,7 +193,7 @@ function renderCard(s) {
       sec1.append(row("Drops raros", ss.drops.map((x) => `${fmtInt(x.qty)} ${x.name}`).join(", ")));
     }
   } else {
-    sec1.append(el("div", "hint", "Abra a janela Sessão no jogo desta conta para ver XP/h, lucro, shinies e drops."));
+    sec1.append(el("div", "hint", "Abra a janela Sessão ou desligue a cena (Modo Economia) nesta conta para ler XP/h, lucro, shinies e drops."));
   }
   c.append(sec1);
 
@@ -243,7 +253,8 @@ function render(snap) {
   renderDiary(snap.diary);
   syncForm(snap.hudCfg);
   const enabled = snap.slots.filter((s) => s.enabled).length;
-  $("sub").textContent = `Leitura passiva · ${snap.totals.reporting} de ${enabled} conta(s) lendo · atualiza a cada 5s`;
+  const evPart = snap.totals.worldEvent ? ` · Evento: ${snap.totals.worldEvent}` : "";
+  $("sub").textContent = `Leitura passiva · ${snap.totals.reporting} de ${enabled} conta(s) lendo${evPart}`;
 }
 
 for (const [key, input] of Object.entries(inputs)) {

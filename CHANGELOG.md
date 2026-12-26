@@ -2,6 +2,19 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [1.3.0] — 2026-12-26
+
+### Adicionado & Atualizado (Compatibilidade PokeIdle `v1.575+`)
+- **Suporte Nativo ao Modo Economia ("Desligar a Cena" → `#eco-placar`)**:
+  - A **Central Quad** agora lê automaticamente todos os KPIs, tempo, Shinies, gastos e drops direto do `#eco-placar` / `#eco-achados` nativo do jogo — permitindo desligar a cena gráfica nas 4 contas para poupar CPU/GPU sem precisar manter a janelinha `SESSÃO` aberta.
+- **Seletores Oficiais por ID & Estoque com Painel Recolhido**:
+  - Leitura direta via `#tr-nick`, `#tr-level`, `#tr-gold` (capturando o valor inteiro real sem corte visual de reticências), `#auto-ball-opts`, `#auto-potion-opts`, `#auto-revive-opts` e `[data-k]` — funcionando em qualquer idioma (`PT/EN/ES`) e mesmo com o painel `Automações` recolhido (`#btn-auto-toggle`).
+- **Alerta de Limite de Pokémon (`Coleção / Depot Cheio`)**:
+  - Monitora passivamente os medidores de lotação (`#depot-guardados-teto` e `#depot-colecao-teto`) introduzidos na atualização de dezembro do PokeIdle, disparando aviso antes de travar capturas.
+- **12 Drops Raros Oficiais + `Diamantes` / `Gemas` + Faixa de Eventos**:
+  - Suporte completo aos novos drops da Torre Eterna/Bosses (*Frag. Mega*, *Frag. Mega Shiny*, *Peça TM*, *Peça TM AoE*, *Frag. Ovo Shiny*, *Mystic/Safari Ticket*, *Osso*, etc.), somatório de Diamantes e Gemas na Central e exibição do evento global ativo (`#evento-faixa`).
+- **Navegação & Login Social (`2FA`)**: Rotas adicionais liberadas para fluxos de confirmação OAuth/2FA do Google.
+
 ## [1.2.3] — 2026-12-08
 
 ### Melhorado

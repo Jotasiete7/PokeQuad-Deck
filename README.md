@@ -4,7 +4,7 @@ Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do ze
 
 ![PokeQuad Icon](assets/pokequad.png)
 
-> **Versão atual:** `v1.2.2` — 100% leitura passiva (*Zero Macro / Zero Automação de Cliques*), respeitando integralmente as regras do jogo.
+> **Versão atual:** `v1.3.0` — Compatível com PokeIdle `v1.575+` (incluindo leitura direta do modo *Desligar a Cena / `#eco-placar`*, 12 Drops Raros, Gemas e alerta de Teto do Depot). 100% leitura passiva (*Zero Macro*).
 
 ---
 
@@ -16,7 +16,7 @@ Launcher desktop ultra-leve e minimalista (**Dark Obsidian**) desenvolvido do ze
 - **Diário Automático de Shinies**: Registra data, hora, conta e mapa (`dados/shiny-diary.json`) no exato instante em que o contador de *Shiny vistos* ou *capturados* aumenta, enviando alerta no Windows e Discord.
 - **Detector de Hunt Parada**: Avisa caso o XP do treinador de uma conta aberta pare de subir pelo tempo configurado (ex.: Pokémon desmaiado sem poção/revive).
 - **Micro-Badges na Barra (`34px`) & Relatório Discord**: Exibe estoque e placar de Shiny diretamente nas abas superiores e gera resumo formatado em 1 clique (**Copiar resumo**).
-- *Dica de uso*: Mantenha a janelinha **`SESSÃO`** aberta dentro do jogo nas contas para que o leitor passivo enxergue XP/h, Lucro/h, Shinies e Drops Raros continuamente.
+- *Dica de uso*: Basta deixar a janelinha **`SESSÃO`** aberta **OU** usar o botão nativo **"Desligar a cena" (Modo Economia)** do próprio jogo nas contas para que o leitor passivo enxergue XP/h, Lucro/h, Shinies e os 12 Drops Raros continuamente (o estoque de bolas/poções é lido mesmo com o painel *Automações* recolhido).
 
 ### 2. Arquitetura Ultra-Leve & Layouts Adaptativos (1 a 4 Contas)
 - **Composição Direta (`BaseWindow` + `WebContentsView`)**: Passe único de GPU sem janelas *offscreen* duplicadas, bloqueio nativo de trackers externos e desativação de *Site-per-Process* apenas em subframes (~400 MB mais leve, mantendo as 4 contas 100% isoladas em `persist:poke-slot-1..4`).

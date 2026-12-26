@@ -144,6 +144,7 @@ function hudTagOf(s) {
   if (h.balls !== null) parts.push(`Bolas ${fmtK(h.balls)}${h.hoursBalls ? ` (~${fmtH(h.hoursBalls)})` : ""}`);
   if (h.potions !== null) parts.push(`Poções ${fmtK(h.potions)}${h.hoursPotions ? ` (~${fmtH(h.hoursPotions)})` : ""}`);
   if (h.sessionOpen && h.shinySeen !== null) parts.push(`Shiny ${h.shinySeen}/${h.shinyCaught ?? 0}`);
+  if (h.capStatus === "full") parts.push("DEPOT/COLEÇÃO CHEIO");
   if (h.stalled) parts.push("HUNT PARADA");
   return parts.length ? ` · ${parts.join(" · ")}` : "";
 }
@@ -324,12 +325,12 @@ function render(state) {
     );
     refs.meta.classList.toggle("hidden", !showMeta);
     if (showMeta) {
-      const sig = [h.balls, h.sessionOpen, h.shinySeen, h.shinyCaught, h.lowBalls, h.lowPotions, h.stalled].join("|");
+      const sig = [h.balls, h.sessionOpen, h.shinySeen, h.shinyCaught, h.lowBalls, h.lowPotions, h.capStatus, h.stalled].join("|");
       if (refs.metaSig !== sig) {
         refs.metaSig = sig;
         buildMeta(refs.meta, h);
-        refs.meta.classList.toggle("warn", Boolean(h.lowBalls || h.lowPotions));
-        refs.meta.classList.toggle("bad", Boolean(h.stalled));
+        refs.meta.classList.toggle("warn", Boolean(h.lowBalls || h.lowPotions || h.capStatus === "near"));
+        refs.meta.classList.toggle("bad", Boolean(h.stalled || h.capStatus === "full"));
       }
     }
 
